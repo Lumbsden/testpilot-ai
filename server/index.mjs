@@ -3,6 +3,7 @@ import { loadEnvFile } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { AppError, generatePlan } from './ai.mjs';
 import { generateOllamaPlan } from './ollama.mjs';
+import { runPostmanCollection } from './postman/runner.mjs';
 const isLocal = hostname => ['localhost','127.0.0.1','[::1]'].includes(hostname);
 function permittedOrigin(request) {
   try {
@@ -49,6 +50,7 @@ export function createApi({
   now = Date.now
 } = {}) {
   let inFlight = false; let attempts = [];
+  let postmanInFlight = false;
   const server = createServer(async (request, response) => {
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -93,6 +95,95 @@ export function createApi({
 
       return;
     }
+    if (request.url === '/api/postman/run') {
+
+      request.resume();
+
+      if (request.method !== 'POST') {
+        response.setHeader('Allow', 'POST');
+
+        send(405, {
+          error: 'Metodo HTTP no permitido.'
+        });
+
+        return;
+      }
+
+      const origin = request.headers.origin;
+
+      if (
+        (origin &&
+          !['http://127.0.0.1:5173',
+            'http://localhost:5173'].includes(origin)) ||
+        request.headers['x-testpilot-action'] !== 'postman-demo'
+      ) {
+        send(403, {
+          error: 'Solicitud no autorizada.'
+        });
+
+        return;
+      }
+
+      if (
+        Number(request.headers['content-length'] || 0) !== 0 ||
+        request.headers['transfer-encoding']
+      ) {
+        send(400, {
+          error: 'Este endpoint no admite datos de entrada.'
+        });
+
+        return;
+      }
+
+      if (postmanInFlight) {
+        send(429, {
+          error: 'Ya existe una ejecucion de Postman activa.'
+        });
+
+        return;
+      }
+
+      postmanInFlight = true;
+
+      try {
+
+        const collection = {
+          info: {
+            name: 'TestPilot AI - Demo',
+            schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'
+          },
+          item: [
+            {
+              name: 'Health Check',
+              request: {
+                method: 'GET',
+                url: 'http://127.0.0.1:3001/api/health'
+              }
+            }
+          ]
+        };
+
+        const result = await runPostmanCollection(
+          JSON.stringify(collection)
+        );
+
+        send(200, result);
+
+      } catch {
+
+        send(502, {
+          error: 'No se pudo completar la ejecucion. Verifica Postman CLI y su configuracion.'
+        });
+
+      } finally {
+
+        postmanInFlight = false;
+
+      }
+
+      return;
+    }
+
     if (request.url !== '/api/generate') {request.resume();send(404,{error:'No encontramos lo que buscas.'});return;}
     if (request.method !== 'POST') {request.resume();response.setHeader('Allow','POST');send(405,{error:'Usa el botón Generar con IA de la aplicación.'});return;}
     let timeout;
