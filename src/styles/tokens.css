@@ -1,0 +1,92 @@
+
+/* =========================================
+   TESTPILOT AI
+   DESIGN SYSTEM — GOLDEN ECLIPSE
+   ========================================= */
+
+:root {
+
+  /* SUPERFICIES */
+
+  --tp-bg: #242039;
+  --tp-sidebar: #191628;
+  --tp-panel: #302a46;
+  --tp-surface: #39324e;
+  --tp-elevated: #453c5c;
+  --tp-console: #151321;
+
+  --tp-border: #514762;
+  --tp-border-hover: #756589;
+
+  /* ORO METALICO */
+
+  --tp-gold: #f6d487;
+  --tp-gold-light: #fff2c2;
+  --tp-gold-dark: #b78124;
+
+  --tp-metallic-gold: linear-gradient(
+    115deg,
+    #b78124 0%,
+    #e5b64d 20%,
+    #fff4c9 40%,
+    #f6d487 48%,
+    #d4a43c 70%,
+    #b78124 85%,
+    #f6d487 100%
+  );
+
+  --tp-gold-glow:
+    0 0 22px rgba(246, 212, 135, .24);
+
+  /* ESTADOS SEMANTICOS */
+
+  --tp-success: #00ff66;
+  --tp-success-bg: rgba(0, 255, 102, .09);
+
+  --tp-danger: #ff2525;
+  --tp-danger-text: #ff7777;
+  --tp-danger-bg: rgba(255, 37, 37, .12);
+
+  --tp-warning: #ffab00;
+  --tp-warning-bg: rgba(255, 171, 0, .12);
+
+  --tp-info: #38bdf8;
+
+  /* TIPOGRAFIA */
+
+  --tp-text: #ffffff;
+  --tp-text-secondary: #d8d0e8;
+  --tp-muted: #b3a9c8;
+
+  --tp-font: "Segoe UI", Arial, sans-serif;
+  --tp-font-mono: Consolas, monospace;
+
+  /* DISTRIBUCION */
+
+  --tp-sidebar-width: 248px;
+  --tp-topbar-height: 76px;
+  --tp-content-width: 1440px;
+
+  /* ESPACIADO */
+
+  --tp-space-xs: 4px;
+  --tp-space-sm: 8px;
+  --tp-space-md: 16px;
+  --tp-space-lg: 24px;
+  --tp-space-xl: 32px;
+  --tp-space-xxl: 48px;
+
+  /* BORDES */
+
+  --tp-radius-sm: 6px;
+  --tp-radius-md: 10px;
+  --tp-radius-lg: 14px;
+  --tp-radius-xl: 20px;
+
+  /* SOMBRAS */
+
+  --tp-shadow:
+    0 12px 32px rgba(15, 10, 28, .22);
+
+  --tp-transition: 180ms ease;
+}
