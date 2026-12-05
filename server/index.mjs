@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { loadEnvFile } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { AppError, generatePlan } from './ai.mjs';
+import { generateOllamaPlan } from './ollama.mjs';
 const isLocal = hostname => ['localhost','127.0.0.1','[::1]'].includes(hostname);
 function permittedOrigin(request) {
   try {
@@ -34,8 +35,19 @@ async function readBody(request) {
   }
   return body.requirements.trim();
 }
-export function createApi({apiKey = process.env.OPENAI_API_KEY || '', model = process.env.OPENAI_MODEL || 'gpt-6-luna',
-  fetchImpl = fetch, timeoutMs = 45000, hourlyLimit = 20, now = Date.now} = {}) {
+export function createApi({
+  provider = 'ollama',
+  apiKey = '',
+  model = provider === 'ollama'
+    ? 'qwen3:4b'
+    : 'gpt-6-luna',
+  fetchImpl = fetch,
+  timeoutMs = provider === 'ollama'
+    ? 120000
+    : 45000,
+  hourlyLimit = 20,
+  now = Date.now
+} = {}) {
   let inFlight = false; let attempts = [];
   const server = createServer(async (request, response) => {
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -44,7 +56,42 @@ export function createApi({apiKey = process.env.OPENAI_API_KEY || '', model = pr
     const send = (status, body) => { if (!response.destroyed) {response.writeHead(status);response.end(JSON.stringify(body));} };
     if (!permittedOrigin(request)) {request.resume();send(403,{error:'Esta versión funciona únicamente desde tu equipo.'});return;}
     if (request.url === '/api/health' && request.method === 'GET') {
-      send(200,{status:'ok', aiConfigured:Boolean(apiKey.trim()), model, version:'0.2.0'});return;
+      let aiConfigured = false;
+
+      if (provider === 'ollama') {
+        try {
+          const result = await fetchImpl(
+            'http://127.0.0.1:11434/api/tags',
+            {
+              signal: AbortSignal.timeout(3000),
+              redirect: 'error'
+            }
+          );
+
+          if (result.ok) {
+            const data = await result.json();
+
+            aiConfigured = Array.isArray(data.models) &&
+              data.models.some(item =>
+                item.name === model || item.model === model
+              );
+          }
+        } catch {
+          aiConfigured = false;
+        }
+      } else {
+        aiConfigured = Boolean(apiKey.trim());
+      }
+
+      send(200, {
+        status: 'ok',
+        aiConfigured,
+        provider,
+        model,
+        version: '0.3.0'
+      });
+
+      return;
     }
     if (request.url !== '/api/generate') {request.resume();send(404,{error:'No encontramos lo que buscas.'});return;}
     if (request.method !== 'POST') {request.resume();response.setHeader('Allow','POST');send(405,{error:'Usa el botón Generar con IA de la aplicación.'});return;}
@@ -54,7 +101,12 @@ export function createApi({apiKey = process.env.OPENAI_API_KEY || '', model = pr
     const abort = () => { if (!response.writableEnded) controller.abort(); };
     try {
       const requirements = await readBody(request);
-      if (!apiKey.trim()) throw new AppError(503,'Configura la clave de IA en el servidor y reinicia la aplicación. Puedes seguir usando el ejemplo.');
+      if (provider === 'openai' && !apiKey.trim()) {
+        throw new AppError(
+          503,
+          'El proveedor de IA no está configurado.'
+        );
+      }
       attempts = attempts.filter(timestamp=>now()-timestamp<3600000);
       if (inFlight || attempts.length>=hourlyLimit) {
         response.setHeader('Retry-After',inFlight?'5':String(Math.max(1,Math.ceil((attempts[0]+3600000-now())/1000))));
@@ -63,7 +115,19 @@ export function createApi({apiKey = process.env.OPENAI_API_KEY || '', model = pr
       inFlight=true;acquired=true;attempts.push(now());
       response.on('close',abort);
       timeout=setTimeout(()=>controller.abort(),timeoutMs);
-      const generated=await generatePlan({requirements,apiKey,model,fetchImpl,signal:controller.signal});
+      const generated = provider === 'ollama'
+        ? await generateOllamaPlan({
+            requirements,
+            fetchImpl,
+            signal: controller.signal
+          })
+        : await generatePlan({
+            requirements,
+            apiKey,
+            model,
+            fetchImpl,
+            signal: controller.signal
+          });
       send(200,generated);
     } catch (error) {
       send(error instanceof AppError?error.status:500,{error:error instanceof AppError?error.message:'No pudimos generar el plan. Tus datos anteriores se conservan.'});

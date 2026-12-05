@@ -7,7 +7,11 @@ const requirement='El paciente reserva una cita con nombre y WhatsApp en un hora
 const fixture={cases:[{title:'Reservar un horario disponible',kind:'Positivo',priority:'Alta',steps:'1. Elegir horario disponible.\n2. Ingresar datos ficticios.\n3. Confirmar.',expected:'Se confirma una sola cita.'}],clarifications:['¿Qué formato de WhatsApp se admite?'],assumptions:[]};
 const upstream=(plan=fixture)=>Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(plan)}]}]});
 async function withServer(options,run) {
-  const server=createApi({apiKey:'test-placeholder-not-a-real-key',...options});
+  const server=createApi({
+    provider:'openai',
+    apiKey:'test-placeholder-not-a-real-key',
+    ...options
+  });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try {await run(`http://127.0.0.1:${server.address().port}`);} finally {await new Promise(resolve=>server.close(resolve));}
 }

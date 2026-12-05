@@ -1,5 +1,5 @@
 // The previous plan is changed only after this function resolves successfully.
-export async function generateTestPlan(requirements, { fetchImpl = fetch, timeoutMs = 55000 } = {}) {
+export async function generateTestPlan(requirements, { fetchImpl = fetch, timeoutMs = 140000 } = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(()=>controller.abort(),timeoutMs);
   try {

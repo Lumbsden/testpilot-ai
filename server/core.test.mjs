@@ -10,7 +10,7 @@ test('CSV conserva comillas, comas y saltos de línea y neutraliza fórmulas',()
   assert.ok(output.includes('"Texto ""válido"""'));
 });
 test('API informa que IA no está conectada y nunca devuelve una generación ficticia',async()=>{
-  const server=createApi({apiKey:''});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const server=createApi({provider:'openai',apiKey:''});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try {
     const base=`http://127.0.0.1:${server.address().port}`;
     const health=await fetch(base+'/api/health');assert.equal(health.status,200);assert.equal((await health.json()).aiConfigured,false);
