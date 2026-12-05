@@ -3,7 +3,14 @@ import { loadEnvFile } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { AppError, generatePlan } from './ai.mjs';
 import { generateOllamaPlan } from './ollama.mjs';
-import { runPostmanCollection } from './postman/runner.mjs';
+import {
+  runPostmanCollection,
+  runImportedCollection
+} from './postman/runner.mjs';
+
+import {
+  validateImportedCollection
+} from './postman/import-validator.mjs';
 const isLocal = hostname => ['localhost','127.0.0.1','[::1]'].includes(hostname);
 function permittedOrigin(request) {
   try {
@@ -36,6 +43,108 @@ async function readBody(request) {
   }
   return body.requirements.trim();
 }
+const MAX_COLLECTION_BYTES = 262144;
+
+async function readCollectionBody(request) {
+
+  if (
+    !/^application\/json(?:\s*;|$)/i.test(
+      request.headers['content-type'] || ''
+    )
+  ) {
+    request.resume();
+
+    throw new AppError(
+      415,
+      'Debes enviar una colección JSON.'
+    );
+  }
+
+  if (
+    Number(request.headers['content-length'] || 0)
+      > MAX_COLLECTION_BYTES
+  ) {
+    request.resume();
+
+    throw new AppError(
+      413,
+      'La colección supera los 256 KB permitidos.'
+    );
+  }
+
+  return new Promise((resolve, reject) => {
+
+    let size = 0;
+    let exceeded = false;
+
+    const chunks = [];
+
+    request.on('data', chunk => {
+
+      if (exceeded) return;
+
+      size += chunk.length;
+
+      if (size > MAX_COLLECTION_BYTES) {
+
+        exceeded = true;
+        chunks.length = 0;
+
+        reject(new AppError(
+          413,
+          'La colección supera el límite permitido.'
+        ));
+
+        return;
+      }
+
+      chunks.push(chunk);
+
+    });
+
+    request.on('end', () => {
+
+      if (exceeded) return;
+
+      try {
+
+        const decoder = new TextDecoder(
+          'utf-8',
+          { fatal: true }
+        );
+
+        resolve(
+          decoder.decode(Buffer.concat(chunks))
+        );
+
+      } catch {
+
+        reject(new AppError(
+          400,
+          'La colección debe utilizar UTF-8.'
+        ));
+
+      }
+
+    });
+
+    request.on('error', () =>
+      reject(new AppError(
+        400,
+        'Solicitud interrumpida.'
+      ))
+    );
+
+    request.on('aborted', () =>
+      reject(new AppError(
+        400,
+        'Solicitud cancelada.'
+      ))
+    );
+
+  });
+}
+
 export function createApi({
   provider = 'ollama',
   apiKey = '',
@@ -47,7 +156,13 @@ export function createApi({
     ? 120000
     : 45000,
   hourlyLimit = 20,
-  now = Date.now
+  now = Date.now,
+
+  postmanAllowedUrls = [
+    'http://127.0.0.1:3001/api/health'
+  ],
+
+  importedRunner = runImportedCollection
 } = {}) {
   let inFlight = false; let attempts = [];
   let postmanInFlight = false;
@@ -95,6 +210,158 @@ export function createApi({
 
       return;
     }
+    if (
+      request.url === '/api/postman/import' ||
+      request.url === '/api/postman/execute'
+    ) {
+
+      const executing =
+        request.url === '/api/postman/execute';
+
+      if (request.method !== 'POST') {
+
+        request.resume();
+
+        response.setHeader('Allow', 'POST');
+
+        send(405, {
+          error: 'Método HTTP no permitido.'
+        });
+
+        return;
+      }
+
+      const origin = request.headers.origin;
+
+      const expectedAction = executing
+        ? 'postman-execute'
+        : 'postman-import';
+
+      if (
+        (
+          origin &&
+          ![
+            'http://127.0.0.1:5173',
+            'http://localhost:5173'
+          ].includes(origin)
+        ) ||
+        request.headers['x-testpilot-action']
+          !== expectedAction
+      ) {
+
+        request.resume();
+
+        send(403, {
+          error: 'Solicitud no autorizada.'
+        });
+
+        return;
+      }
+
+      if (executing && postmanInFlight) {
+
+        request.resume();
+
+        send(429, {
+          error: 'Ya existe una ejecución activa.'
+        });
+
+        return;
+      }
+
+      let acquired = false;
+
+      try {
+
+        const content = await readCollectionBody(request);
+
+        let collection;
+
+        try {
+
+          collection = validateImportedCollection(
+            content,
+            postmanAllowedUrls
+          );
+
+        } catch {
+
+          throw new AppError(
+            400,
+            'Colección inválida o no autorizada.'
+          );
+
+        }
+
+        // VALIDACION SIN EJECUCION
+
+        if (!executing) {
+
+          send(200, {
+            status: 'validated',
+            name: collection.info.name,
+            requestCount: collection.item.length,
+            requests: collection.item.map(item => ({
+              name: item.name,
+              method: item.request.method,
+              url: item.request.url
+            }))
+          });
+
+          return;
+        }
+
+        // CONTROL DE CONCURRENCIA
+
+        if (postmanInFlight) {
+
+          throw new AppError(
+            429,
+            'Ya existe una ejecución activa.'
+          );
+
+        }
+
+        postmanInFlight = true;
+        acquired = true;
+
+        // EJECUCION CON VALIDACION NUEVAMENTE
+
+        const result = await importedRunner(
+          content,
+          postmanAllowedUrls
+        );
+
+        send(200, result);
+
+      } catch (error) {
+
+        if (error instanceof AppError) {
+
+          send(error.status, {
+            error: error.message
+          });
+
+        } else {
+
+          send(502, {
+            error:
+              'No se pudo completar la ejecución de Postman.'
+          });
+
+        }
+
+      } finally {
+
+        if (acquired) {
+          postmanInFlight = false;
+        }
+
+      }
+
+      return;
+    }
+
     if (request.url === '/api/postman/run') {
 
       request.resume();

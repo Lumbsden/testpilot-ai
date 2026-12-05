@@ -21,11 +21,30 @@ import {
   parsePostmanSummary
 } from './parser.mjs';
 
+import {
+  validateImportedCollection
+} from './import-validator.mjs';
+
 const execute = promisify(execFile);
 
 export async function runPostmanCollection(content) {
-
   const collection = validatePostmanCollection(content);
+  return executeValidatedCollection(collection);
+}
+
+export async function runImportedCollection(
+  content,
+  allowedUrls
+) {
+  const collection = validateImportedCollection(
+    content,
+    allowedUrls
+  );
+
+  return executeValidatedCollection(collection);
+}
+
+async function executeValidatedCollection(collection) {
 
   const cliEntry = process.env.POSTMAN_CLI_ENTRY;
 
