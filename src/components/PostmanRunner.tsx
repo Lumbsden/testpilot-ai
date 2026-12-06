@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import ImportedCollection from './ImportedCollection';
 import PostmanRequestResults from './PostmanRequestResults';
+import PostmanProjectLink from './PostmanProjectLink';
 import type { RunResult } from '../postmanContracts';
 import { isValidRunResult } from '../postmanContracts';
 
@@ -162,6 +163,7 @@ function PostmanRunner() {
                 <p>Duration: {result.durationMs} ms</p>
                 <p>Exit code: {result.exitCode}</p>
                 <PostmanRequestResults results={result.requestResults} />
+                <PostmanProjectLink historyExecutionId={result.history?.id} />
               </>
             )}
             {error && <p className="console-error">[ERROR] {error}</p>}

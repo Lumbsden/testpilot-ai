@@ -27,32 +27,49 @@ import {
 
 const execute = promisify(execFile);
 
+export async function isPostmanCliAvailable(
+  cliEntry = process.env.POSTMAN_CLI_ENTRY
+) {
+  if (typeof cliEntry !== 'string' || !isAbsolute(cliEntry)) return false;
+  try {
+    return (await stat(cliEntry)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export async function runPostmanCollection(
   content,
-  allowedUrls
+  allowedUrls,
+  runnerOptions = {}
 ) {
   const collection = validatePostmanCollection(
     content,
     allowedUrls
   );
-  return executeValidatedCollection(collection);
+  return executeValidatedCollection(collection, runnerOptions);
 }
 
 export async function runImportedCollection(
   content,
-  allowedUrls
+  allowedUrls,
+  runnerOptions = {}
 ) {
   const collection = validateImportedCollection(
     content,
     allowedUrls
   );
 
-  return executeValidatedCollection(collection);
+  return executeValidatedCollection(collection, runnerOptions);
 }
 
-async function executeValidatedCollection(collection) {
-
-  const cliEntry = process.env.POSTMAN_CLI_ENTRY;
+async function executeValidatedCollection(
+  collection,
+  {
+    executeCli = execute,
+    cliEntry = process.env.POSTMAN_CLI_ENTRY
+  } = {}
+) {
 
   if (!cliEntry || !isAbsolute(cliEntry)) {
     throw new Error(
@@ -121,10 +138,14 @@ async function executeValidatedCollection(collection) {
     let exitCode = 0;
 
     try {
-      await execute(process.execPath, args, {
+      await executeCli(process.execPath, args, {
         cwd: workspace,
         shell: false,
         windowsHide: true,
+        env: {
+          ...process.env,
+          POSTMAN_CLI_SKIP_UPDATE_CHECK: '1'
+        },
         timeout: 45000,
         maxBuffer: 1048576
       });

@@ -12,10 +12,20 @@ import {
   Settings,
   ChevronRight,
   HelpCircle,
-  Lock
+  Lock,
+  type LucideIcon
 } from 'lucide-react';
 
-export type WorkspaceView = 'plans' | 'api' | 'history';
+export type WorkspaceView =
+  | 'overview'
+  | 'projects'
+  | 'requirements'
+  | 'plans'
+  | 'api'
+  | 'history'
+  | 'defects'
+  | 'evidences'
+  | 'settings';
 
 interface SidebarProps {
   view: WorkspaceView;
@@ -27,41 +37,50 @@ export function Sidebar({
   onNavigate
 }: SidebarProps) {
 
-  const items = [
+  const items: Array<{
+    label: string;
+    Icon: LucideIcon;
+    target: WorkspaceView;
+  }> = [
     {
       label: 'Overview',
-      Icon: LayoutDashboard
+      Icon: LayoutDashboard,
+      target: 'overview'
     },
     {
       label: 'Proyectos',
-      Icon: Folder
+      Icon: Folder,
+      target: 'projects'
     },
     {
       label: 'Requisitos',
-      Icon: FileText
+      Icon: FileText,
+      target: 'requirements'
     },
     {
       label: 'Test Plans',
       Icon: Layers,
-      target: 'plans' as const
+      target: 'plans'
     },
     {
       label: 'API Testing',
       Icon: Code,
-      target: 'api' as const
+      target: 'api'
     },
     {
       label: 'Reportes',
       Icon: BarChart3,
-      target: 'history' as const
+      target: 'history'
     },
     {
       label: 'Defectos',
-      Icon: Bug
+      Icon: Bug,
+      target: 'defects'
     },
     {
       label: 'Evidencias',
-      Icon: ShieldCheck
+      Icon: ShieldCheck,
+      target: 'evidences'
     },
   ];
 
@@ -92,7 +111,6 @@ export function Sidebar({
       <nav aria-label="Navegacion principal">
 
         {items.map(({ label, Icon, target }) => {
-
           const active = target === view;
 
           return (
@@ -101,21 +119,13 @@ export function Sidebar({
               key={label}
               className={[
                 'tp-nav-item',
-                active ? 'active' : '',
-                !target ? 'unavailable' : ''
+                active ? 'active' : ''
               ].join(' ')}
-              disabled={!target}
               aria-current={
                 active ? 'page' : undefined
               }
-              title={
-                !target
-                  ? 'Modulo en desarrollo'
-                  : label
-              }
-              onClick={() => {
-                if (target) onNavigate(target);
-              }}
+              title={label}
+              onClick={() => onNavigate(target)}
             >
 
               <Icon size={19} />
@@ -138,12 +148,16 @@ export function Sidebar({
 
       <button
         type="button"
-        className="tp-nav-item unavailable"
-        disabled
-        title="Modulo en desarrollo"
+        className={[
+          'tp-nav-item',
+          view === 'settings' ? 'active' : ''
+        ].join(' ')}
+        aria-current={view === 'settings' ? 'page' : undefined}
+        title="Configuración"
+        onClick={() => onNavigate('settings')}
       >
         <Settings size={19} />
-        <span>Configuracion</span>
+        <span>Configuración</span>
       </button>
 
       <div className="tp-sidebar-bottom">
@@ -160,8 +174,8 @@ export function Sidebar({
         </div>
 
         <div className="tp-version">
-          GOLDEN ECLIPSE
-          <span>v0.3</span>
+          <strong className="tp-author-mark">LUMBSDEN</strong>
+          <span>v{__APP_VERSION__}</span>
         </div>
 
       </div>
@@ -194,7 +208,19 @@ export function Topbar({
         <ChevronRight size={15} />
 
         <strong>
-          {view === 'api'
+          {view === 'overview'
+            ? 'Overview'
+            : view === 'requirements'
+            ? 'Requisitos del proyecto'
+            : view === 'defects'
+              ? 'Defectos del proyecto'
+              : view === 'evidences'
+                ? 'Evidencias del proyecto'
+                : view === 'settings'
+                  ? 'Configuración'
+                  : view === 'projects'
+            ? 'Proyectos QA'
+            : view === 'api'
             ? 'API Testing'
             : view === 'history'
               ? 'Historial y reportes'

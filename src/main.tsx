@@ -24,6 +24,10 @@ import './style.css';
 import { generateTestPlan } from './generation.mjs';
 import PostmanRunner from './components/PostmanRunner';
 import PostmanHistory from './components/PostmanHistory';
+import ProjectsWorkspace from './components/ProjectsWorkspace';
+import ProjectOverviewWorkspace from './components/ProjectOverviewWorkspace';
+import SettingsWorkspace from './components/SettingsWorkspace';
+import type { QaSection } from './components/ProjectQaModules';
 import {
   Sidebar,
   Topbar,
@@ -52,6 +56,9 @@ function AnalysisPanel({analysis}:{analysis?:Analysis}) {
 function App() {
   const [view, setView] =
     useState<WorkspaceView>('api');
+  const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [projectSection, setProjectSection] = useState<QaSection>('overview');
+  const [createProjectRequest, setCreateProjectRequest] = useState(0);
   const [historyVisited, setHistoryVisited] = useState(false);
   const [plan,setPlan] = useState<Plan>(readPlan);
   const [filter,setFilter] = useState('all');
@@ -95,6 +102,28 @@ function App() {
   const passed = plan.cases.filter(c=>c.status==='passed').length;
   const executed = plan.cases.filter(c=>c.status!=='pending').length;
   const shown = plan.cases.filter(c=>filter==='all'||c.status===filter);
+  function navigate(nextView: WorkspaceView) {
+    setView(nextView);
+    if (nextView === 'projects') setProjectSection('overview');
+    if (
+      nextView === 'requirements' ||
+      nextView === 'defects' ||
+      nextView === 'evidences'
+    ) {
+      setProjectSection(nextView);
+    }
+    if (nextView === 'history') setHistoryVisited(true);
+  }
+  function navigateProjectSection(section: QaSection) {
+    setProjectSection(section);
+    setView(
+      section === 'requirements' ||
+      section === 'defects' ||
+      section === 'evidences'
+        ? section
+        : 'projects'
+    );
+  }
   function updateCase(item: TestCase) {setPlan(p=>({...p,cases:p.cases.map(c=>c.id===item.id?item:c)}));}
   function example() {
     if ((plan.cases.length || plan.requirements.trim()) && !window.confirm('¿Reemplazar el plan actual con el ejemplo de citas médicas?')) return;
@@ -110,10 +139,7 @@ function App() {
   
     <Sidebar
       view={view}
-      onNavigate={nextView => {
-        setView(nextView);
-        if (nextView === 'history') setHistoryVisited(true);
-      }}
+      onNavigate={navigate}
     />
     <main id="workspace">
 
@@ -146,6 +172,36 @@ function App() {
       <PostmanHistory aiStatus={api} />
       </div>
     )}
+
+    {view === 'overview' && (
+      <ProjectOverviewWorkspace
+        selectedProjectId={selectedProjectId}
+        onOpenProject={projectId => {
+          setSelectedProjectId(projectId);
+          setProjectSection('overview');
+          setView('projects');
+        }}
+        onCreateProject={() => {
+          setProjectSection('overview');
+          setView('projects');
+          setCreateProjectRequest(request => request + 1);
+        }}
+      />
+    )}
+
+    <div hidden={
+      !['projects', 'requirements', 'defects', 'evidences'].includes(view)
+    }>
+      <ProjectsWorkspace
+        selectedProjectId={selectedProjectId}
+        onSelectProject={setSelectedProjectId}
+        selectedSection={projectSection}
+        onSectionChange={navigateProjectSection}
+        createRequest={createProjectRequest}
+      />
+    </div>
+
+    {view === 'settings' && <SettingsWorkspace />}
 
   </main>
     {notice&&<div className="toast" role="status">{notice}<button aria-label="Cerrar aviso" onClick={()=>setNotice('')}><X size={16}/></button></div>}

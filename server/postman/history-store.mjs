@@ -243,17 +243,29 @@ function wait(milliseconds) {
 export function getDefaultHistoryPath() {
   const directory = process.env.TESTPILOT_DATA_DIR
     ? resolve(process.env.TESTPILOT_DATA_DIR)
-    : join(homedir(), '.testpilot-ai');
+    : process.platform === 'win32' && process.env.LOCALAPPDATA
+      ? join(process.env.LOCALAPPDATA, 'TestPilotAI')
+      : join(homedir(), '.testpilot-ai');
   return join(directory, 'postman-history.json');
 }
 
+function getLegacyHistoryPath() {
+  if (
+    process.env.TESTPILOT_DATA_DIR ||
+    process.platform !== 'win32' ||
+    !process.env.LOCALAPPDATA
+  ) {
+    return null;
+  }
+  return join(homedir(), '.testpilot-ai', 'postman-history.json');
+}
+
 export class PostmanHistoryStore {
-  constructor({
-    filePath = getDefaultHistoryPath(),
-    maxRecords = MAX_HISTORY_RECORDS,
-    renameFile = rename,
-    now = () => new Date()
-  } = {}) {
+  constructor(options = {}) {
+    const filePath = options.filePath || getDefaultHistoryPath();
+    const maxRecords = options.maxRecords ?? MAX_HISTORY_RECORDS;
+    const renameFile = options.renameFile || rename;
+    const now = options.now || (() => new Date());
     if (!Number.isSafeInteger(maxRecords) || maxRecords < 1) {
       throw new Error('maxRecords debe ser un entero positivo.');
     }
@@ -262,6 +274,17 @@ export class PostmanHistoryStore {
     this.maxRecords = maxRecords;
     this.renameFile = renameFile;
     this.now = now;
+    const usesDefaultPath =
+      this.filePath === resolve(getDefaultHistoryPath());
+    const legacyPath = options.legacyFilePath === undefined
+      ? usesDefaultPath
+        ? getLegacyHistoryPath()
+        : null
+      : options.legacyFilePath;
+    this.legacyFilePath = legacyPath &&
+      resolve(legacyPath) !== this.filePath
+      ? resolve(legacyPath)
+      : null;
   }
 
   async acquireLock() {
@@ -352,7 +375,9 @@ export class PostmanHistoryStore {
     try {
       info = await stat(this.filePath);
     } catch (error) {
-      if (error.code === 'ENOENT') return [];
+      if (error.code === 'ENOENT') {
+        return this.loadLegacyRecords();
+      }
       throw new HistoryStoreError(
         'No se pudo leer el archivo de historial.'
       );
@@ -373,6 +398,35 @@ export class PostmanHistoryStore {
       );
     }
 
+    return this.parseRecords(contents);
+  }
+
+  async loadLegacyRecords() {
+    if (!this.legacyFilePath) return [];
+    let info;
+    try {
+      info = await stat(this.legacyFilePath);
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw new HistoryStoreError('No se pudo leer el historial anterior.');
+    }
+    if (info.size > MAX_HISTORY_FILE_BYTES) {
+      throw new HistoryStoreError(
+        'El historial anterior supera el límite permitido.'
+      );
+    }
+    let contents;
+    try {
+      contents = await readFile(this.legacyFilePath, 'utf8');
+    } catch {
+      throw new HistoryStoreError('No se pudo leer el historial anterior.');
+    }
+    const records = this.parseRecords(contents);
+    await this.writeRecords(records);
+    return records;
+  }
+
+  parseRecords(contents) {
     let data;
     try {
       data = JSON.parse(contents);
@@ -381,7 +435,6 @@ export class PostmanHistoryStore {
         'El archivo de historial está corrupto; no se modificó.'
       );
     }
-
     if (
       !data ||
       typeof data !== 'object' ||

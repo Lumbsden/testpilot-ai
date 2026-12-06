@@ -1,28 +1,49 @@
 # TestPilot AI
 
-Asistente web para convertir requisitos en planes de pruebas. Proyecto para Dojo AI Hackathon 2026 · **Build for Builders**.
+Herramienta local de QA en desarrollo para Windows. Incluye gestión QA por proyecto, generación revisable mediante Ollama, pruebas API Postman con destinos locales autorizados, historial de ejecuciones y generación/versionado de informes técnicos.
 
-## Estado actual
+Autoría de la distribución: **LUMBSDEN**. La versión mostrada por la aplicación se toma del campo `version` de `package.json`; la edición actual no se identifica como `1.0.0-rc.1` mientras sigan pendientes criterios de aceptación de distribución y seguridad.
 
-Preparación previa al hackatón: casos manuales y de ejemplo, edición, resultados y exportación CSV. Integración con OpenAI lista para configurar: genera casos, dudas y supuestos desde un requisito. **La prueba real con una clave y saldo sigue pendiente.** Los planes se guardan en este navegador. El modo manual no consume la API.
+**No está preparada ni aprobada para uso empresarial.** Las funciones de proyecto e informes se encuentran implementadas, pero falta la aceptación integral del flujo en una instalación limpia, validación de seguridad de Windows y confirmación de comunicaciones externas de herramientas locales. Consulta [estado y riesgos del piloto local](docs/LOCAL_PILOT_READINESS.md).
 
-## Ejecutar
+## Desarrollo
 
-Requiere Node.js 22.12+ o 24 LTS y Git.
+Requiere Node.js 22.12 o posterior y npm:
 
-```bash
-git clone -b develop https://github.com/Lumbsden/testpilot-ai.git
-cd testpilot-ai
+```powershell
 npm ci
 npm run dev
 ```
 
-Abre http://127.0.0.1:5173. Para verificar: `npm test` y `npm run build`.
+La interfaz de desarrollo estará en `http://127.0.0.1:5173`. Vite Dev Server solo se utiliza en desarrollo.
 
-Para activar la IA consulta la [configuración local](docs/AI_SETUP.md).
+## Instalación local compilada en Windows
+
+Desde una copia del proyecto:
+
+```powershell
+.\scripts\Install-TestPilot.ps1
+.\scripts\Start-TestPilot.ps1
+```
+
+La instalación de dependencias con `npm ci` puede necesitar Internet. La aplicación compilada se sirve desde Node.js en loopback, sin Vite Dev Server. Usa `.\scripts\Stop-TestPilot.ps1` para detener únicamente el proceso registrado de esta instalación y `.\scripts\Diagnose-TestPilot.ps1` para diagnóstico. No se empaquetan Node.js, Ollama ni Postman CLI.
+
+Para IA local, instala Ollama y ejecuta `ollama pull qwen3:4b`. Configura destinos Postman exclusivamente mediante `TESTPILOT_POSTMAN_ALLOWED_URLS` en una configuración local. No copies credenciales, datos empresariales ni `.env` al repositorio.
+
+## Datos y validación
+
+En Windows, los metadatos, historial, flujos QA por proyecto y documentos se guardan bajo `%LOCALAPPDATA%\TestPilotAI`; `TESTPILOT_DATA_DIR` permite cambiar el directorio. La migración del historial legado conserva el origen. Los reportes son snapshots versionados y no equivalen a aprobación: requieren revisión humana explícita.
+
+El módulo QA por proyecto incluye requisitos y criterios de aceptación, casos manuales y retesting, defectos, evidencias locales y matriz de trazabilidad. Desde una colección Postman validada se pueden seleccionar casos explícitos por solicitud, guardar una suite local y volver a ejecutarla; el historial y una evidencia PNG generada se vinculan al proyecto. Los fallos asociados pueden enviarse a Ollama local para preparar un borrador de defecto, que requiere revisión antes de registrarse.
+
+Los informes se generan como snapshots inmutables e incluyen los registros y referencias de evidencia disponibles. Exporta JSON, CSV, DOCX (con imágenes PNG/JPEG) y Markdown; **Markdown + evidencias (ZIP)** contiene el `.md` y archivos del mismo snapshot. **Imprimir / Guardar PDF** usa la vista imprimible local y las imágenes verificadas del snapshot. La creación del informe no implica aprobación humana.
+
+El runner desactiva el envío de eventos y de encabezados/cuerpos, e indica a Postman CLI que omita la comprobación automática de actualizaciones. No hay una opción de telemetría cero verificada para esta versión; consulta [estado y riesgos del piloto local](docs/LOCAL_PILOT_READINESS.md) antes de usar datos sensibles.
+
+Ejecuta `npm test`, `npm run build`, `npx tsc --noEmit -p tsconfig.json` y `git diff --check`. Estos checks no prueban una instalación en una segunda computadora ni acreditan la seguridad de todas las dependencias externas.
 
 ## Documentación
 
-[Arquitectura](docs/ARCHITECTURE.md) · [Plan](docs/PLAN.md) · [Trabajo previo al hackatón](docs/PRE_HACKATHON.md) · [Verificación](docs/VALIDATION.md)
+[Configuración local de Ollama](docs/AI_SETUP.md) · [Arquitectura](docs/ARCHITECTURE.md) · [Estado y riesgos del piloto](docs/LOCAL_PILOT_READINESS.md) · [Verificación](docs/VALIDATION.md)
 
 Licencia: [MIT](LICENSE).

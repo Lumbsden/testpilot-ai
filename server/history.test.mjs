@@ -125,6 +125,25 @@ test('guarda y recupera ejecuciones entre instancias del almacenamiento', async 
   assert.equal('headers' in saved.requestResults[0], false);
 });
 
+test('copia el historial heredado a la carpeta local del usuario sin borrar el origen', async t => {
+  const { directory } = await setup(t);
+  const legacyPath = join(directory, 'legacy', 'postman-history.json');
+  const destinationPath = join(directory, 'local-app-data', 'postman-history.json');
+  const legacyStore = new PostmanHistoryStore({ filePath: legacyPath });
+  const original = await legacyStore.saveExecution('Local API', result());
+  const legacyContents = await readFile(legacyPath, 'utf8');
+
+  const migratedStore = new PostmanHistoryStore({
+    filePath: destinationPath,
+    legacyFilePath: legacyPath
+  });
+  const migrated = await migratedStore.getExecution(original.id);
+
+  assert.equal(migrated.id, original.id);
+  assert.equal(await readFile(legacyPath, 'utf8'), legacyContents);
+  assert.equal((await migratedStore.listExecutions()).total, 1);
+});
+
 test('valida esquema, límites de consultas y corrupción sin sobrescribir datos', async t => {
   const { directory, store } = await setup(t);
   const saved = await store.saveExecution('Local API', result());
