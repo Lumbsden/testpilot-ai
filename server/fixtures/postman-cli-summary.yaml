@@ -1,0 +1,49 @@
+kind: postman-cli-collection-run-summary
+schemaVersion: 1
+runId: sanitized-run-2026-01
+state: failed
+meta:
+  durationMs: 268
+stats:
+  iterations:
+    executed: 1
+    errors: 0
+  executedRequests:
+    executed: 4
+    errors: 1
+  prerequestScripts:
+    executed: 0
+    errors: 0
+  postresponseScripts:
+    executed: 4
+    errors: 0
+  tests:
+    executed: 4
+    failed: 3
+  timeStats:
+    responseAverage: 11.666666666666666
+failures:
+  - at: assertion:0 in test-script
+    source:
+      name: Local HTTP failure
+    error:
+      name: AssertionError
+      test: Expected HTTP 200
+  - at: assertion:0 in test-script
+    source:
+      name: Local assertion failure
+    error:
+      name: AssertionError
+      test: Expected HTTP 201
+  - at: request
+    source:
+      name: Local transport failure
+    error:
+      name: Error
+      test: null
+  - at: assertion:0 in test-script
+    source:
+      name: Local transport failure
+    error:
+      name: AssertionError
+      test: Expected HTTP 200

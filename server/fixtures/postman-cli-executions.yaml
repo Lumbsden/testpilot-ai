@@ -1,0 +1,103 @@
+kind: postman-cli-collection-run-executions
+schemaVersion: 1
+runId: sanitized-run-2026-01
+---
+iteration: 0
+item:
+  name: Local success
+  fullName: Local success
+request:
+  method: GET
+  url:
+    protocol: http
+    port: '41001'
+    path: [ok]
+    host: ['127', '0', '0', '1']
+    query: []
+    variable: []
+response:
+  code: 200
+  status: OK
+  responseTime: 23
+tests:
+  - name: Expected HTTP 200
+    status: passed
+errors: []
+---
+iteration: 0
+item:
+  name: Local HTTP failure
+  fullName: Local HTTP failure
+request:
+  method: GET
+  url:
+    protocol: http
+    port: '41002'
+    path: [unavailable]
+    host: ['127', '0', '0', '1']
+    query: []
+    variable: []
+response:
+  code: 503
+  status: Service Unavailable
+  responseTime: 6
+tests:
+  - name: Expected HTTP 200
+    error:
+      name: AssertionError
+      test: Expected HTTP 200
+      message: expected response to have status code 200 but got 503
+    status: failed
+errors: []
+---
+iteration: 0
+item:
+  name: Local assertion failure
+  fullName: Local assertion failure
+request:
+  method: GET
+  url:
+    protocol: http
+    port: '41003'
+    path: [assert]
+    host: ['127', '0', '0', '1']
+    query: []
+    variable: []
+response:
+  code: 200
+  status: OK
+  responseTime: 6
+tests:
+  - name: Expected HTTP 201
+    error:
+      name: AssertionError
+      test: Expected HTTP 201
+      message: expected response to have status code 201 but got 200
+    status: failed
+errors: []
+---
+iteration: 0
+item:
+  name: Local transport failure
+  fullName: Local transport failure
+request:
+  method: GET
+  url:
+    protocol: http
+    port: '41004'
+    path: [disconnect]
+    host: ['127', '0', '0', '1']
+    query: []
+    variable: []
+response: null
+tests:
+  - name: Expected HTTP 200
+    error:
+      name: AssertionError
+      test: Expected HTTP 200
+      message: response was not received
+    status: failed
+errors:
+  - code: ECONNRESET
+    name: Error
+    message: socket hang up
