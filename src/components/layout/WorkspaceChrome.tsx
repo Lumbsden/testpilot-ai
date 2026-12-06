@@ -15,7 +15,7 @@ import {
   Lock
 } from 'lucide-react';
 
-export type WorkspaceView = 'plans' | 'api';
+export type WorkspaceView = 'plans' | 'api' | 'history';
 
 interface SidebarProps {
   view: WorkspaceView;
@@ -51,6 +51,11 @@ export function Sidebar({
       target: 'api' as const
     },
     {
+      label: 'Reportes',
+      Icon: BarChart3,
+      target: 'history' as const
+    },
+    {
       label: 'Defectos',
       Icon: Bug
     },
@@ -58,10 +63,6 @@ export function Sidebar({
       label: 'Evidencias',
       Icon: ShieldCheck
     },
-    {
-      label: 'Reportes',
-      Icon: BarChart3
-    }
   ];
 
   return (
@@ -195,7 +196,9 @@ export function Topbar({
         <strong>
           {view === 'api'
             ? 'API Testing'
-            : 'Test Plans'}
+            : view === 'history'
+              ? 'Historial y reportes'
+              : 'Test Plans'}
         </strong>
 
       </div>

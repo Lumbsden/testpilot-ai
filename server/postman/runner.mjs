@@ -27,8 +27,14 @@ import {
 
 const execute = promisify(execFile);
 
-export async function runPostmanCollection(content) {
-  const collection = validatePostmanCollection(content);
+export async function runPostmanCollection(
+  content,
+  allowedUrls
+) {
+  const collection = validatePostmanCollection(
+    content,
+    allowedUrls
+  );
   return executeValidatedCollection(collection);
 }
 
@@ -173,7 +179,44 @@ async function executeValidatedCollection(collection) {
       'utf8'
     );
 
-    const result = parsePostmanSummary(summary);
+    const executions = files.filter(
+      file => file.isFile() &&
+        file.name.endsWith(
+          '.collection-run-executions.yaml'
+        )
+    );
+
+    if (
+      executions.length !== 1 ||
+      !/^[a-zA-Z0-9._-]+\.collection-run-executions\.yaml$/.test(
+        executions[0]?.name || ''
+      )
+    ) {
+      throw new Error(
+        'No se encontro el reporte de solicitudes individuales.'
+      );
+    }
+
+    const executionsPath = join(
+      reportPath,
+      executions[0].name
+    );
+    const executionsInfo = await stat(executionsPath);
+
+    if (executionsInfo.size > 1048576) {
+      throw new Error(
+        'El reporte de solicitudes supera el limite permitido.'
+      );
+    }
+
+    const executionReport = await readFile(
+      executionsPath,
+      'utf8'
+    );
+    const result = parsePostmanSummary(
+      summary,
+      executionReport
+    );
 
     if (
       (exitCode !== 0 && result.status === 'passed') ||

@@ -39,7 +39,8 @@ const report = {
   averageResponseMs: 20,
   successRate: 100,
   exitCode: 0,
-  engine: 'postman-cli'
+  engine: 'postman-cli',
+  requestResults: []
 };
 
 async function setup(t, options = {}) {
@@ -48,11 +49,18 @@ async function setup(t, options = {}) {
 
   const server = createApi({
     postmanAllowedUrls: [URL],
+    historyStore: {
+      saveExecution: async () => ({
+        id: '00000000-0000-4000-8000-000000000001'
+      })
+    },
 
     importedRunner: async () => {
       executions++;
       return report;
     },
+
+    demoRunner: async () => report,
 
     ...options
   });
@@ -97,6 +105,7 @@ async function setup(t, options = {}) {
 
   return {
     request,
+    base,
     executions: () => executions
   };
 }
@@ -112,9 +121,38 @@ test('Importa sin ejecutar solicitudes', async t => {
   const data = await response.json();
 
   assert.equal(data.status, 'validated');
+  assert.equal(data.name, 'TestPilot QA');
   assert.equal(data.requestCount, 1);
   assert.equal(data.requests[0].url, URL);
   assert.equal(api.executions(), 0);
+});
+
+test('acepta un origen Vite local en un puerto personalizado', async t => {
+  const api = await setup(t);
+  const importResponse = await api.request(
+    'import',
+    fixture(),
+    {
+      headers: {
+        'Content-Type': 'application/json',
+        'X-TestPilot-Action': 'postman-import',
+        Origin: 'http://localhost:5182'
+      }
+    }
+  );
+  const demoResponse = await fetch(
+    `${api.base}/api/postman/run`,
+    {
+      method: 'POST',
+      headers: {
+        'X-TestPilot-Action': 'postman-demo',
+        Origin: 'http://localhost:5182'
+      }
+    }
+  );
+
+  assert.equal(importResponse.status, 200);
+  assert.equal(demoResponse.status, 200);
 });
 
 test('Ejecuta una coleccion autorizada', async t => {
@@ -125,8 +163,53 @@ test('Ejecuta una coleccion autorizada', async t => {
 
   assert.equal(response.status, 200);
 
-  assert.deepEqual(await response.json(), report);
+  assert.deepEqual(await response.json(), {
+    ...report,
+    history: {
+      saved: true,
+      id: '00000000-0000-4000-8000-000000000001'
+    }
+  });
   assert.equal(api.executions(), 1);
+});
+
+test('La demostracion utiliza el puerto y destinos configurados', async t => {
+  const configuredUrl =
+    'http://127.0.0.1:4312/api/health';
+  let capturedCollection;
+  let capturedAllowedUrls;
+  const api = await setup(t, {
+    apiPort: 4312,
+    postmanAllowedUrls: [configuredUrl],
+    demoRunner: async (content, allowedUrls) => {
+      capturedCollection = JSON.parse(content);
+      capturedAllowedUrls = allowedUrls;
+      return report;
+    }
+  });
+  const response = await fetch(
+    `${api.base}/api/postman/run`,
+    {
+      method: 'POST',
+      headers: {
+        'X-TestPilot-Action': 'postman-demo'
+      }
+    }
+  );
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    ...report,
+    history: {
+      saved: true,
+      id: '00000000-0000-4000-8000-000000000001'
+    }
+  });
+  assert.equal(
+    capturedCollection.item[0].request.url,
+    configuredUrl
+  );
+  assert.deepEqual(capturedAllowedUrls, [configuredUrl]);
 });
 
 test('Rechaza destinos no autorizados', async t => {

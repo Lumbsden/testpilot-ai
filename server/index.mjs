@@ -11,6 +11,16 @@ import {
 import {
   validateImportedCollection
 } from './postman/import-validator.mjs';
+import {
+  parsePostmanAllowedUrls
+} from './postman/allowed-urls.mjs';
+import {
+  HistoryStoreError,
+  PostmanHistoryStore
+} from './postman/history-store.mjs';
+import {
+  analyzePostmanFailure
+} from './postman/failure-analysis.mjs';
 const isLocal = hostname => ['localhost','127.0.0.1','[::1]'].includes(hostname);
 function permittedOrigin(request) {
   try {
@@ -158,14 +168,41 @@ export function createApi({
   hourlyLimit = 20,
   now = Date.now,
 
-  postmanAllowedUrls = [
-    'http://127.0.0.1:3001/api/health'
-  ],
+  apiPort = 3001,
 
-  importedRunner = runImportedCollection
+  postmanAllowedUrls =
+    parsePostmanAllowedUrls('', apiPort),
+
+  importedRunner = runImportedCollection,
+  demoRunner = runPostmanCollection,
+  historyStore = new PostmanHistoryStore()
 } = {}) {
   let inFlight = false; let attempts = [];
   let postmanInFlight = false;
+
+  async function persistExecution(collectionName, result) {
+    try {
+      const record = await historyStore.saveExecution(
+        collectionName,
+        result
+      );
+      return {
+        saved: true,
+        id: record.id
+      };
+    } catch (error) {
+      console.error(
+        'TestPilot no pudo guardar la ejecución en el historial:',
+        error instanceof Error ? error.message : 'Error desconocido.'
+      );
+      return {
+        saved: false,
+        message:
+          'La ejecución terminó, pero no se pudo guardar en el historial.'
+      };
+    }
+  }
+
   const server = createServer(async (request, response) => {
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -231,20 +268,11 @@ export function createApi({
         return;
       }
 
-      const origin = request.headers.origin;
-
       const expectedAction = executing
         ? 'postman-execute'
         : 'postman-import';
 
       if (
-        (
-          origin &&
-          ![
-            'http://127.0.0.1:5173',
-            'http://localhost:5173'
-          ].includes(origin)
-        ) ||
         request.headers['x-testpilot-action']
           !== expectedAction
       ) {
@@ -332,7 +360,15 @@ export function createApi({
           postmanAllowedUrls
         );
 
-        send(200, result);
+        const history = await persistExecution(
+          collection.info.name,
+          result
+        );
+
+        send(200, {
+          ...result,
+          history
+        });
 
       } catch (error) {
 
@@ -376,12 +412,7 @@ export function createApi({
         return;
       }
 
-      const origin = request.headers.origin;
-
       if (
-        (origin &&
-          !['http://127.0.0.1:5173',
-            'http://localhost:5173'].includes(origin)) ||
         request.headers['x-testpilot-action'] !== 'postman-demo'
       ) {
         send(403, {
@@ -424,17 +455,26 @@ export function createApi({
               name: 'Health Check',
               request: {
                 method: 'GET',
-                url: 'http://127.0.0.1:3001/api/health'
+                url: `http://127.0.0.1:${apiPort}/api/health`
               }
             }
           ]
         };
 
-        const result = await runPostmanCollection(
-          JSON.stringify(collection)
+        const result = await demoRunner(
+          JSON.stringify(collection),
+          postmanAllowedUrls
         );
 
-        send(200, result);
+        const history = await persistExecution(
+          collection.info.name,
+          result
+        );
+
+        send(200, {
+          ...result,
+          history
+        });
 
       } catch {
 
@@ -448,6 +488,205 @@ export function createApi({
 
       }
 
+      return;
+
+    }
+
+    const historyUrl = new URL(
+      request.url || '/',
+      'http://127.0.0.1'
+    );
+    const historyRoot = '/api/postman/history';
+
+    if (
+      historyUrl.pathname === historyRoot ||
+      historyUrl.pathname.startsWith(`${historyRoot}/`)
+    ) {
+      const expectedHistoryAction =
+        historyUrl.pathname.endsWith('/analyze')
+          ? 'postman-history-analyze'
+          : request.method === 'DELETE'
+            ? 'postman-history-delete'
+            : 'postman-history-read';
+
+      if (request.headers['x-testpilot-action'] !== expectedHistoryAction) {
+        request.resume();
+        send(403, { error: 'Solicitud no autorizada.' });
+        return;
+      }
+
+      if (historyUrl.pathname === historyRoot) {
+        request.resume();
+        if (request.method !== 'GET') {
+          response.setHeader('Allow', 'GET');
+          send(405, { error: 'Método HTTP no permitido.' });
+          return;
+        }
+
+        const rawLimit = historyUrl.searchParams.get('limit');
+        const rawOffset = historyUrl.searchParams.get('offset');
+        const limit = rawLimit === null ? 25 : Number(rawLimit);
+        const offset = rawOffset === null ? 0 : Number(rawOffset);
+        const status = historyUrl.searchParams.get('status') || undefined;
+        const collection =
+          historyUrl.searchParams.get('collection') || undefined;
+        const from = historyUrl.searchParams.get('from') || undefined;
+        const to = historyUrl.searchParams.get('to') || undefined;
+
+        try {
+          const page = await historyStore.listExecutions({
+            limit,
+            offset,
+            status,
+            collection,
+            from,
+            to
+          });
+          send(200, {
+            ...page,
+            items: page.items.map(
+              ({ requestResults, ...summary }) => summary
+            )
+          });
+        } catch (error) {
+          const statusCode = error instanceof HistoryStoreError
+            ? error.status
+            : 500;
+          send(statusCode, {
+            error: error instanceof Error
+              ? error.message
+              : 'No se pudo leer el historial.'
+          });
+        }
+        return;
+      }
+
+      const historyMatch = historyUrl.pathname.match(
+        /^\/api\/postman\/history\/([0-9a-f-]{36})(?:\/(analyze))?$/
+      );
+      if (!historyMatch) {
+        request.resume();
+        send(404, { error: 'No encontramos esa ejecución.' });
+        return;
+      }
+
+      const [, executionId, action] = historyMatch;
+      if (action === 'analyze') {
+        request.resume();
+        if (request.method !== 'POST') {
+          response.setHeader('Allow', 'POST');
+          send(405, { error: 'Método HTTP no permitido.' });
+          return;
+        }
+        if (
+          request.headers['x-testpilot-action'] !==
+            'postman-history-analyze' ||
+          Number(request.headers['content-length'] || 0) !== 0 ||
+          request.headers['transfer-encoding']
+        ) {
+          send(403, { error: 'Solicitud no autorizada.' });
+          return;
+        }
+        if (provider !== 'ollama') {
+          send(503, {
+            error: 'El análisis de fallos requiere Ollama local.'
+          });
+          return;
+        }
+        if (inFlight) {
+          send(429, {
+            error: 'Ollama ya está atendiendo otra solicitud.'
+          });
+          return;
+        }
+
+        inFlight = true;
+        const analysisController = new AbortController();
+        const abortAnalysis = () => {
+          if (!response.writableEnded) analysisController.abort();
+        };
+        request.once('aborted', abortAnalysis);
+        response.once('close', abortAnalysis);
+        try {
+          const record = await historyStore.getExecution(executionId);
+          if (!record) {
+            send(404, { error: 'No encontramos esa ejecución.' });
+            return;
+          }
+          const analysis = await analyzePostmanFailure({
+            record,
+            model,
+            fetchImpl,
+            signal: AbortSignal.any([
+              analysisController.signal,
+              AbortSignal.timeout(120000)
+            ])
+          });
+          send(200, analysis);
+        } catch (error) {
+          if (error instanceof AppError) {
+            send(error.status, { error: error.message });
+          } else {
+            send(500, {
+              error: 'No se pudo analizar la ejecución.'
+            });
+          }
+        } finally {
+          request.off('aborted', abortAnalysis);
+          response.off('close', abortAnalysis);
+          inFlight = false;
+        }
+        return;
+      }
+
+      if (request.method === 'GET') {
+        request.resume();
+        try {
+          const record = await historyStore.getExecution(executionId);
+          if (!record) {
+            send(404, { error: 'No encontramos esa ejecución.' });
+            return;
+          }
+          send(200, record);
+        } catch (error) {
+          send(500, {
+            error: error instanceof HistoryStoreError
+              ? error.message
+              : 'No se pudo leer el historial.'
+          });
+        }
+        return;
+      }
+
+      if (request.method === 'DELETE') {
+        request.resume();
+        if (
+          request.headers['x-testpilot-action'] !==
+          'postman-history-delete'
+        ) {
+          send(403, { error: 'Solicitud no autorizada.' });
+          return;
+        }
+        try {
+          const deleted = await historyStore.deleteExecution(
+            executionId
+          );
+          if (!deleted) {
+            send(404, { error: 'No encontramos esa ejecución.' });
+            return;
+          }
+          send(200, { deleted: true });
+        } catch {
+          send(500, {
+            error: 'No se pudo eliminar la ejecución.'
+          });
+        }
+        return;
+      }
+
+      request.resume();
+      response.setHeader('Allow', 'GET, DELETE');
+      send(405, { error: 'Método HTTP no permitido.' });
       return;
     }
 
@@ -499,5 +738,22 @@ export function createApi({
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {loadEnvFile();} catch (error) {if(error.code!=='ENOENT')throw error;}
   const port = Number(process.env.PORT || 3001);
-  createApi().listen(port, '127.0.0.1', () => console.log(`TestPilot API: http://127.0.0.1:${port}`));
+  let postmanAllowedUrls;
+
+  try {
+    postmanAllowedUrls = parsePostmanAllowedUrls(
+      process.env.TESTPILOT_POSTMAN_ALLOWED_URLS,
+      port
+    );
+  } catch (error) {
+    console.error(
+      `Configuración Postman inválida: ${error.message}`
+    );
+    process.exit(1);
+  }
+
+  createApi({
+    apiPort: port,
+    postmanAllowedUrls
+  }).listen(port, '127.0.0.1', () => console.log(`TestPilot API: http://127.0.0.1:${port}`));
 }

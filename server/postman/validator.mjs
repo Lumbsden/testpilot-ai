@@ -2,9 +2,6 @@
 const SCHEMA =
   'https://schema.getpostman.com/json/collection/v2.1.0/collection.json';
 
-const ALLOWED_URL =
-  'http://127.0.0.1:3001/api/health';
-
 function isObject(value) {
   return value !== null &&
     typeof value === 'object' &&
@@ -21,7 +18,10 @@ function allowOnlyKeys(value, keys) {
   }
 }
 
-export function validatePostmanCollection(content) {
+export function validatePostmanCollection(
+  content,
+  allowedUrls = []
+) {
   if (
     typeof content !== 'string' ||
     Buffer.byteLength(content, 'utf8') > 262144
@@ -61,7 +61,10 @@ export function validatePostmanCollection(content) {
     throw new Error('Metodo HTTP no autorizado.');
   }
 
-  if (item.request.url !== ALLOWED_URL) {
+  if (
+    !Array.isArray(allowedUrls) ||
+    !allowedUrls.includes(item.request.url)
+  ) {
     throw new Error('Destino no autorizado.');
   }
 
@@ -78,7 +81,7 @@ export function validatePostmanCollection(content) {
         name: 'Health Check',
         request: {
           method: 'GET',
-          url: ALLOWED_URL
+          url: item.request.url
         },
         event: [
           {

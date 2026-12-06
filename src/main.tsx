@@ -23,6 +23,7 @@ import { toCsv } from './csv.mjs';
 import './style.css';
 import { generateTestPlan } from './generation.mjs';
 import PostmanRunner from './components/PostmanRunner';
+import PostmanHistory from './components/PostmanHistory';
 import {
   Sidebar,
   Topbar,
@@ -51,6 +52,7 @@ function AnalysisPanel({analysis}:{analysis?:Analysis}) {
 function App() {
   const [view, setView] =
     useState<WorkspaceView>('api');
+  const [historyVisited, setHistoryVisited] = useState(false);
   const [plan,setPlan] = useState<Plan>(readPlan);
   const [filter,setFilter] = useState('all');
   const [editing,setEditing] = useState<TestCase|null>(null);
@@ -108,7 +110,10 @@ function App() {
   
     <Sidebar
       view={view}
-      onNavigate={setView}
+      onNavigate={nextView => {
+        setView(nextView);
+        if (nextView === 'history') setHistoryVisited(true);
+      }}
     />
     <main id="workspace">
 
@@ -135,6 +140,12 @@ function App() {
     >
       <PostmanRunner />
     </div>
+
+    {historyVisited && (
+      <div hidden={view !== 'history'}>
+      <PostmanHistory aiStatus={api} />
+      </div>
+    )}
 
   </main>
     {notice&&<div className="toast" role="status">{notice}<button aria-label="Cerrar aviso" onClick={()=>setNotice('')}><X size={16}/></button></div>}

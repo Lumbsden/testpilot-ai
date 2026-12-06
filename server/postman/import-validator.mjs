@@ -1,4 +1,6 @@
 
+import { sanitizeReportText } from './sanitize.mjs';
+
 const SCHEMA =
   'https://schema.getpostman.com/json/collection/v2.1.0/collection.json';
 
@@ -32,7 +34,7 @@ function safeName(value) {
     throw new Error('Nombre de solicitud inválido.');
   }
 
-  return value.trim();
+  return sanitizeReportText(value.trim(), 120);
 }
 
 function localUrl(raw) {
@@ -100,11 +102,23 @@ export function validateImportedCollection(
   allowOnlyKeys(collection, ['info', 'item']);
 
   if (
+    collection.info?.name !== undefined &&
+    typeof collection.info.name !== 'string'
+  ) {
+    throw new Error('Nombre de colección inválido.');
+  }
+
+  if (
     !isObject(collection.info) ||
     collection.info.schema !== SCHEMA
   ) {
     throw new Error('Formato Postman no compatible.');
   }
+
+  const collectionName =
+    collection.info.name === undefined
+      ? 'Imported Collection'
+      : safeName(collection.info.name);
 
   if (
     !Array.isArray(collection.item) ||
@@ -185,7 +199,7 @@ export function validateImportedCollection(
 
   return {
     info: {
-      name: 'TestPilot - Imported Collection',
+      name: collectionName,
       schema: SCHEMA
     },
     item: items

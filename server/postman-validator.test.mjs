@@ -24,9 +24,13 @@ function fixture() {
   };
 }
 
-function validate(collection) {
+function validate(
+  collection,
+  allowedUrls = ['http://127.0.0.1:3001/api/health']
+) {
   return validatePostmanCollection(
-    JSON.stringify(collection)
+    JSON.stringify(collection),
+    allowedUrls
   );
 }
 
@@ -48,6 +52,24 @@ test('Rechaza destinos externos', () => {
     'https://example.com';
 
   assert.throws(() => validate(collection));
+});
+
+test('Acepta el endpoint de salud de un puerto configurado', () => {
+  const collection = fixture();
+  const configuredUrl =
+    'http://127.0.0.1:4312/api/health';
+  collection.item[0].request.url = configuredUrl;
+
+  assert.equal(
+    validate(collection, [configuredUrl]).item[0].request.url,
+    configuredUrl
+  );
+});
+
+test('No conserva el endpoint predeterminado si no esta autorizado', () => {
+  assert.throws(() =>
+    validate(fixture(), [])
+  );
 });
 
 test('Rechaza metodos HTTP no autorizados', () => {
