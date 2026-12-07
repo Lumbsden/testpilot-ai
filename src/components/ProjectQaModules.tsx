@@ -11,8 +11,8 @@ import {
   Sparkles,
   X
 } from 'lucide-react';
-import { generateTestPlan } from '../generation.mjs';
-import type { TestCase as GeneratedTestCase } from '../plan';
+import { generateTestPlan, type GenerationProgress } from '../generation.mjs';
+import type { Coverage, TestCase as GeneratedTestCase } from '../plan';
 import ProjectEvidenceWorkspace from './ProjectEvidenceWorkspace';
 import ProjectReportsWorkspace from './ProjectReportsWorkspace';
 import SelectionChecklist from './SelectionChecklist';
@@ -327,6 +327,7 @@ const kindLabels: Record<string, string> = {
   positive: 'Positivo',
   negative: 'Negativo',
   boundary: 'Límite',
+  security: 'Seguridad',
   regression: 'Regresión'
 };
 
@@ -390,9 +391,13 @@ export default function ProjectQaModules({
     cases: GeneratedTestCase[];
     assumptions: string[];
     clarifications: string[];
+    coverage?: Coverage;
   } | null>(null);
   const [selectedGeneratedIds, setSelectedGeneratedIds] = useState<string[]>([]);
   const [generatedError, setGeneratedError] = useState('');
+  const [generationProgress, setGenerationProgress] = useState<GenerationProgress | null>(null);
+  const [generationElapsed, setGenerationElapsed] = useState(0);
+  const generationController = useRef<AbortController | null>(null);
   const loadGeneration = useRef(0);
 
   async function loadDomain(targetProjectId = projectId) {
@@ -618,8 +623,22 @@ export default function ProjectQaModules({
     }
   }
 
+  useEffect(() => {
+    if (!generatingRequirementId) return;
+    const started = Date.now();
+    setGenerationElapsed(0);
+    const interval = window.setInterval(() =>
+      setGenerationElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(interval);
+  }, [generatingRequirementId]);
+
+  useEffect(() => () => generationController.current?.abort(), []);
+
   async function generateCasesForRequirement(requirement: Requirement) {
     if (generatingRequirementId || archived) return;
+    const controller = new AbortController();
+    generationController.current = controller;
+    setGenerationProgress({ phase: 'generating', completedBatches: 0, totalBatches: 0, casesGenerated: 0 });
     setGeneratingRequirementId(requirement.id);
     setGeneratedError('');
     setError('');
@@ -632,12 +651,16 @@ export default function ProjectQaModules({
           `${index + 1}. ${criterion}`
         )
       ].join('\n');
-      const generated = await generateTestPlan(source);
+      const generated = await generateTestPlan(source, {
+        signal: controller.signal,
+        onProgress: setGenerationProgress
+      });
       setGeneratedDraft({
         requirement,
         cases: generated.cases,
         assumptions: generated.assumptions,
-        clarifications: generated.clarifications
+        clarifications: generated.clarifications,
+        coverage: generated.coverage
       });
       setSelectedGeneratedIds(generated.cases.map(item => item.id));
     } catch (generationFailure) {
@@ -645,6 +668,7 @@ export default function ProjectQaModules({
         ? generationFailure.message
         : 'No se pudieron generar casos con Ollama.');
     } finally {
+      generationController.current = null;
       setGeneratingRequirementId('');
     }
   }
@@ -684,8 +708,9 @@ export default function ProjectQaModules({
             kind: ({
               Positivo: 'positive',
               Negativo: 'negative',
-              Borde: 'boundary'
-            } as const)[testCase.kind as 'Positivo' | 'Negativo' | 'Borde'],
+              Borde: 'boundary',
+              Seguridad: 'security'
+            } as const)[testCase.kind as 'Positivo' | 'Negativo' | 'Borde' | 'Seguridad'],
             requirementIds: [generatedDraft.requirement.id]
           });
           existingTitles.add(normalizedTitle);
@@ -817,6 +842,13 @@ export default function ProjectQaModules({
                               : 'Generar casos con IA'}
                           </button>
                           <button type="button" className="qa-inline-action" onClick={() => openEdit('requirement', requirement.id)}>Editar requisito</button>
+                        </div>
+                      )}
+                      {generatingRequirementId === requirement.id && (
+                        <div className="generation-progress" role="status">
+                          <span>{generationProgress?.phase === 'recovering' ? 'Recuperando cobertura' : 'Generando'} · {generationElapsed}s</span>
+                          <span>{generationProgress?.totalBatches ? `${generationProgress.completedBatches}/${generationProgress.totalBatches} lotes · ${generationProgress.casesGenerated} casos` : 'Preparando lotes…'}</span>
+                          <button type="button" onClick={() => generationController.current?.abort()}>Cancelar generación</button>
                         </div>
                       )}
                     </article>
@@ -1110,6 +1142,20 @@ export default function ProjectQaModules({
                   </article>
                 ))}
             </div>
+            {generatedDraft.coverage && (
+              <div>
+                <strong>
+                  Cobertura declarada por IA, pendiente de revisión QA: {generatedDraft.coverage.coveredCriteria} de {generatedDraft.coverage.totalCriteria}
+                </strong>
+                <ul>{generatedDraft.coverage.criteria.map(item =>
+                  <li key={item.id}>
+                    {item.id} · {item.caseIds.length
+                      ? `Cubierto por ${item.caseIds.join(', ')}`
+                      : 'Sin cobertura'}: {item.text}
+                  </li>
+                )}</ul>
+              </div>
+            )}
             {generatedDraft.clarifications.length > 0 && (
               <div>
                 <strong>Preguntas para revisión humana</strong>

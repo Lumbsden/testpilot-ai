@@ -6,6 +6,12 @@ import { serveStatic } from './static.mjs';
 import { AppError } from './ai.mjs';
 import { generateOllamaPlan } from './ollama.mjs';
 import {
+  DEFAULT_GENERATION_BATCH_TIMEOUT_MS,
+  DEFAULT_GENERATION_TOTAL_TIMEOUT_MS,
+  MAX_GENERATION_REQUIREMENT_CHARS,
+  getGenerationTimeouts
+} from '../shared/generation-config.mjs';
+import {
   runPostmanCollection,
   runImportedCollection,
   isPostmanCliAvailable
@@ -79,7 +85,7 @@ async function readBody(request) {
   });
   let body;
   try {body = JSON.parse(data);} catch {throw new AppError(400,'No pudimos leer el requisito.');}
-  if (!body || typeof body.requirements !== 'string' || body.requirements.trim().length < 20 || body.requirements.length > 10000) {
+  if (!body || typeof body.requirements !== 'string' || body.requirements.trim().length < 20 || body.requirements.length > MAX_GENERATION_REQUIREMENT_CHARS) {
     throw new AppError(400,'Describe el requisito con entre 20 y 10,000 caracteres.');
   }
   return body.requirements.trim();
@@ -273,6 +279,8 @@ export function createApi({
   model = 'qwen3:4b',
   fetchImpl = fetch,
   timeoutMs = 120000,
+  batchTimeoutMs = DEFAULT_GENERATION_BATCH_TIMEOUT_MS,
+  totalTimeoutMs = DEFAULT_GENERATION_TOTAL_TIMEOUT_MS,
   hourlyLimit = 20,
   now = Date.now,
 
@@ -1949,6 +1957,15 @@ export function createApi({
     if (request.method !== 'POST') {request.resume();response.setHeader('Allow','POST');send(405,{error:'Usa el botón Generar con IA de la aplicación.'});return;}
     let timeout;
     let acquired = false;
+    const streamProgress = request.headers.accept === 'application/x-ndjson';
+    const writeStreamEvent = (type, payload) => {
+      if (!streamProgress || response.destroyed || response.writableEnded) return;
+      if (!response.headersSent) {
+        response.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+        response.writeHead(200);
+      }
+      response.write(`${JSON.stringify({ type, ...payload })}\n`);
+    };
     const controller = new AbortController();
     const abort = () => { if (!response.writableEnded) controller.abort(); };
     try {
@@ -1960,17 +1977,40 @@ export function createApi({
       }
       inFlight=true;acquired=true;attempts.push(now());
       response.on('close',abort);
-      timeout=setTimeout(()=>controller.abort(),timeoutMs);
+      timeout=setTimeout(
+        () => controller.abort(new DOMException('Generation timed out.', 'TimeoutError')),
+        totalTimeoutMs
+      );
+      request.once('aborted', abort);
       const generated = await generateOllamaPlan({
         requirements,
         fetchImpl,
-        signal: controller.signal
+        signal: controller.signal,
+        batchTimeoutMs,
+        totalTimeoutMs,
+        onProgress: event => writeStreamEvent('progress', event)
       });
-      send(200,generated);
+      if (streamProgress) {
+        writeStreamEvent('result', { result: generated });
+        response.end();
+      } else {
+        send(200, generated);
+      }
     } catch (error) {
-      send(error instanceof AppError?error.status:500,{error:error instanceof AppError?error.message:'No pudimos generar el plan. Tus datos anteriores se conservan.'});
+      const errorMessage = error instanceof AppError
+        ? error.message
+        : 'No pudimos generar el plan. Tus datos anteriores se conservan.';
+      if (streamProgress && response.headersSent) {
+        writeStreamEvent('error', { error: errorMessage });
+        response.end();
+      } else {
+        send(error instanceof AppError ? error.status : 500, { error: errorMessage });
+      }
     } finally {
-      clearTimeout(timeout);response.off('close',abort);if(acquired)inFlight=false;
+      clearTimeout(timeout);
+      request.off('aborted', abort);
+      response.off('close',abort);
+      if(acquired)inFlight=false;
     }
   });
   server.requestTimeout=15000;server.headersTimeout=10000;
@@ -1995,6 +2035,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 
   createApi({
     apiPort: port,
-    postmanAllowedUrls
+    postmanAllowedUrls,
+    ...getGenerationTimeouts(process.env)
   }).listen(port, '127.0.0.1', () => console.log(`TestPilot API: http://127.0.0.1:${port}`));
 }

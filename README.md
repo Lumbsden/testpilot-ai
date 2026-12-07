@@ -30,6 +30,8 @@ La instalación de dependencias con `npm ci` puede necesitar Internet. La aplica
 
 Para IA local, instala Ollama y ejecuta `ollama pull qwen3:4b`. Configura destinos Postman exclusivamente mediante `TESTPILOT_POSTMAN_ALLOWED_URLS` en una configuración local. No copies credenciales, datos empresariales ni `.env` al repositorio.
 
+La generación de requisitos de hasta 10,000 caracteres procesa criterios y reglas en segmentos semánticos, con un máximo de tres casos por llamada local. El límite predeterminado es de 300 segundos por lote y 20 minutos para la generación completa; se puede ajustar con `TESTPILOT_GENERATION_BATCH_TIMEOUT_MS` (1,000–600,000) y `TESTPILOT_GENERATION_TOTAL_TIMEOUT_MS` (1,000–3,600,000). El timeout del cliente admite el máximo total configurable. Los planes muestran referencias a criterios sin cobertura; si falla un lote, no se devuelve el resultado parcial.
+
 ## Datos y validación
 
 En Windows, los metadatos, historial, flujos QA por proyecto y documentos se guardan bajo `%LOCALAPPDATA%\TestPilotAI`; `TESTPILOT_DATA_DIR` permite cambiar el directorio. La migración del historial legado conserva el origen. Los reportes son snapshots versionados y no equivalen a aprobación: requieren revisión humana explícita.
