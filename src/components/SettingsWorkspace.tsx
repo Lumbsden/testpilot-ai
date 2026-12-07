@@ -5,8 +5,10 @@ interface RuntimeDiagnostics {
   engine: {
     provider: 'ollama';
     model: string;
+    defaultModel: string;
     available: boolean;
     modelAvailable: boolean;
+    models: LocalModel[];
   };
   postmanCli: {
     available: boolean;
@@ -27,6 +29,13 @@ interface RuntimeDiagnostics {
   diagnostic: string;
 }
 
+interface LocalModel {
+  name: string;
+  size: number | null;
+  modifiedAt: string | null;
+  parameterSize: string | null;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -42,8 +51,15 @@ function isDiagnostics(value: unknown): value is RuntimeDiagnostics {
   const limits = value.storage.limits;
   return value.engine.provider === 'ollama' &&
     typeof value.engine.model === 'string' &&
+    typeof value.engine.defaultModel === 'string' &&
     typeof value.engine.available === 'boolean' &&
     typeof value.engine.modelAvailable === 'boolean' &&
+    Array.isArray(value.engine.models) &&
+    value.engine.models.every(item => isRecord(item) &&
+      typeof item.name === 'string' &&
+      (item.size === null || (Number.isSafeInteger(item.size) && Number(item.size) >= 0)) &&
+      (item.modifiedAt === null || typeof item.modifiedAt === 'string') &&
+      (item.parameterSize === null || typeof item.parameterSize === 'string')) &&
     typeof value.postmanCli.available === 'boolean' &&
     typeof value.storage.type === 'string' &&
     typeof value.storage.projectIndexAvailable === 'boolean' &&
@@ -64,6 +80,10 @@ function formatBytes(bytes: number) {
   return `${Math.round(bytes / (1024 * 1024))} MiB`;
 }
 
+function formatModelSize(bytes: number | null) {
+  return bytes === null ? 'Tamano no disponible' : formatBytes(bytes);
+}
+
 function StatusBadge({ available, label }: { available: boolean; label: string }) {
   return (
     <span className={`tp-diagnostic-status ${available ? 'available' : 'unavailable'}`}>
@@ -78,6 +98,7 @@ export default function SettingsWorkspace() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [checkedAt, setCheckedAt] = useState('');
+  const [savingModel, setSavingModel] = useState(false);
 
   async function loadDiagnostics() {
     setLoading(true);
@@ -119,6 +140,34 @@ export default function SettingsWorkspace() {
     void loadDiagnostics();
   }, []);
 
+  async function selectModel(model: string) {
+    if (savingModel || !diagnostics || model === diagnostics.engine.model) return;
+    setSavingModel(true);
+    setError('');
+    try {
+      const response = await fetch('/api/ai/config', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-TestPilot-Action': 'qa-ai-config-update'
+        },
+        body: JSON.stringify({ provider: 'ollama', model })
+      });
+      let payload: unknown;
+      try { payload = await response.json(); } catch { throw new Error('El servidor devolvio una configuracion invalida.'); }
+      if (!response.ok) {
+        throw new Error(isRecord(payload) && typeof payload.error === 'string'
+          ? payload.error
+          : 'No se pudo cambiar el modelo local.');
+      }
+      await loadDiagnostics();
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'No se pudo cambiar el modelo local.');
+    } finally {
+      setSavingModel(false);
+    }
+  }
+
   return (
     <section className="content tp-settings" aria-labelledby="settings-title">
       <div className="heading">
@@ -154,9 +203,33 @@ export default function SettingsWorkspace() {
               />
               <dl>
                 <div><dt>Proveedor</dt><dd>Ollama local</dd></div>
-                <div><dt>Modelo configurado</dt><dd>{diagnostics.engine.model}</dd></div>
+                <div><dt>Modelo activo</dt><dd>{diagnostics.engine.model}</dd></div>
                 <div><dt>Modelo instalado</dt><dd>{diagnostics.engine.modelAvailable ? 'Disponible' : 'No detectado'}</dd></div>
               </dl>
+              <label className="tp-settings-model-picker">
+                <span>Seleccionar modelo</span>
+                <select
+                  value={diagnostics.engine.model}
+                  disabled={savingModel || !diagnostics.engine.available || diagnostics.engine.models.length === 0}
+                  onChange={event => void selectModel(event.target.value)}
+                >
+                  {!diagnostics.engine.modelAvailable && (
+                    <option value={diagnostics.engine.model} disabled>
+                      {diagnostics.engine.model} · No instalado
+                    </option>
+                  )}
+                  {diagnostics.engine.models.map(item => (
+                    <option key={item.name} value={item.name}>
+                      {item.name} · {formatModelSize(item.size)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="tp-settings-note">
+                {diagnostics.engine.models.length
+                  ? `${diagnostics.engine.models.length} modelo(s) detectado(s). El cambio se bloquea mientras una operación IA está activa.`
+                  : 'No hay modelos instalados detectados.'}
+              </p>
               {!diagnostics.engine.modelAvailable && (
                 <p className="tp-settings-note" role="status">
                   La aplicación sigue disponible; las funciones de IA se activarán cuando el modelo local esté instalado y Ollama responda.

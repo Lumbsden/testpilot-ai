@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
 import { createApi } from './index.mjs';
 import { generateTestPlan } from '../src/generation.mjs';
+import { getGenerationTimeouts } from '../shared/generation-config.mjs';
 
 const requirement =
   'El paciente reserva una cita con nombre y WhatsApp en un horario disponible.';
@@ -12,7 +13,8 @@ const fixture = {
     kind: 'Positivo',
     priority: 'Alta',
     steps: '1. Elegir horario disponible.\n2. Ingresar datos ficticios.\n3. Confirmar.',
-    expected: 'Se confirma una sola cita.'
+    expected: 'Se confirma una sola cita.',
+    criterionIds: ['CRIT-001']
   }],
   clarifications: ['¿Qué formato de WhatsApp se admite?'],
   assumptions: []
@@ -56,7 +58,7 @@ test('Envía requisitos únicamente a Ollama local y valida el plan', async () =
       assert.equal(body.model, 'qwen3:4b');
       assert.equal(body.stream, false);
       assert.equal(body.options.num_ctx, 4096);
-      assert.equal(JSON.parse(body.messages[1].content).requirements, requirement);
+      assert.equal(JSON.parse(body.messages[1].content).criteria[0].text, requirement);
       return ollamaResponse();
     }
   }, async base => {
@@ -128,7 +130,6 @@ test('No acepta planes inválidos ni respuestas incompletas como éxito', async 
     }, async base => assert.equal((await post(base)).status, 502));
   }
   for (const plan of [
-    { ...fixture, cases: [] },
     { ...fixture, cases: [{ ...fixture.cases[0], kind: 'unknown' }] },
     { ...fixture, clarifications: [3] }
   ]) {
@@ -136,12 +137,22 @@ test('No acepta planes inválidos ni respuestas incompletas como éxito', async 
       fetchImpl: async () => ollamaResponse(plan)
     }, async base => assert.equal((await post(base)).status, 502));
   }
+  await withServer({
+    fetchImpl: async () => ollamaResponse({ ...fixture, cases: [] })
+  }, async base => {
+    const response = await post(base);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.cases.length, 0);
+    assert.ok(result.clarifications.length > 0);
+    assert.equal(result.coverage.complete, false);
+  });
 });
 
 test('Tiempo de espera cancela la petición sin reintentos', async () => {
   let calls = 0;
   await withServer({
-    timeoutMs: 10,
+    batchTimeoutMs: 10,
     fetchImpl: async (_url, { signal }) => {
       calls++;
       await new Promise((_, reject) =>
@@ -233,4 +244,104 @@ test('Cliente: valida el contrato y no envía credenciales al navegador', async 
     }
   });
   assert.deepEqual(plan, result);
+});
+
+test('Cliente: acepta planes de más de diez casos con cobertura íntegra', async () => {
+  const cases = Array.from({ length: 12 }, (_, index) => ({
+    id: `TC-${String(index + 1).padStart(3, '0')}`,
+    title: `Caso ${index + 1}`,
+    kind: 'Positivo',
+    priority: 'Media',
+    steps: 'Ejecutar el caso.',
+    expected: 'El resultado es correcto.',
+    criterionIds: [`CRIT-${String(index + 1).padStart(3, '0')}`],
+    status: 'pending'
+  }));
+  const criteria = cases.map((item, index) => ({
+    id: item.criterionIds[0],
+    text: `Criterio ${index + 1}`,
+    caseIds: [item.id]
+  }));
+  const result = await generateTestPlan(requirement, {
+    fetchImpl: async () => Response.json({
+      cases,
+      clarifications: [],
+      assumptions: [],
+      coverage: {
+        criteria,
+        totalCriteria: criteria.length,
+        coveredCriteria: criteria.length,
+        uncoveredCriteria: [],
+        complete: true
+      },
+      model: 'qwen3:4b',
+      provider: 'ollama'
+    })
+  });
+
+  assert.equal(result.cases.length, 12);
+});
+
+test('Los timeouts configurables respetan límites y coherencia', () => {
+  assert.deepEqual(getGenerationTimeouts({
+    TESTPILOT_GENERATION_BATCH_TIMEOUT_MS: '45000',
+    TESTPILOT_GENERATION_TOTAL_TIMEOUT_MS: '180000'
+  }), {
+    batchTimeoutMs: 45000,
+    totalTimeoutMs: 180000
+  });
+  assert.throws(() => getGenerationTimeouts({
+    TESTPILOT_GENERATION_BATCH_TIMEOUT_MS: '300000',
+    TESTPILOT_GENERATION_TOTAL_TIMEOUT_MS: '120000'
+  }), /no puede superar/);
+});
+
+test('Cliente: cancela la petición con la señal del consumidor', async () => {
+  const controller = new AbortController();
+  const pending = generateTestPlan(requirement, {
+    signal: controller.signal,
+    fetchImpl: async (_url, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    })
+  });
+  controller.abort();
+  await assert.rejects(pending, /fue cancelada/);
+});
+
+test('API y cliente transmiten progreso real por lote y métricas finales', async () => {
+  await withServer({
+    fetchImpl: async () => Response.json({
+      done: true,
+      done_reason: 'stop',
+      prompt_eval_count: 120,
+      eval_count: 45,
+      message: { content: JSON.stringify(fixture) }
+    })
+  }, async base => {
+    const progress = [];
+    const result = await generateTestPlan(requirement, {
+      fetchImpl: (url, options) => fetch(`${base}${url}`, options),
+      onProgress: event => progress.push(event)
+    });
+
+    assert.equal(progress[0].phase, 'generating');
+    assert.equal(progress.at(-1).phase, 'completed');
+    assert.equal(progress.at(-1).completedBatches, 1);
+    assert.equal(result.metrics.totalBatchCount, 1);
+    assert.equal(result.metrics.inputTokens, 120);
+    assert.equal(result.metrics.outputTokens, 45);
+    assert.equal(result.coverage.reviewStatus, 'pending_qa_review');
+  });
+});
+test('Timeout recupera el control aunque el cliente HTTP ignore AbortSignal', async () => {
+  await withServer({
+    batchTimeoutMs: 10,
+    totalTimeoutMs: 30,
+    fetchImpl: async () => new Promise(() => {})
+  }, async base => {
+    const started = performance.now();
+    const response = await post(base);
+    assert.equal(response.status, 504);
+    assert.ok(performance.now() - started < 1000);
+  });
 });

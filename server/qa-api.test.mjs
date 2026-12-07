@@ -131,6 +131,8 @@ test('Provides safe local diagnostics without exposing paths or environment valu
     assert.deepEqual(diagnostics.engine, {
       provider: 'ollama',
       model: 'qwen3:4b',
+      defaultModel: 'qwen3:4b',
+      models: [],
       available: true,
       modelAvailable: false
     });

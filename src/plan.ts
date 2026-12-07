@@ -1,9 +1,30 @@
 export type Status = 'pending' | 'passed' | 'failed' | 'blocked';
+export interface SyntheticTestData { id: string; type: 'text' | 'password' | 'email'; length?: number; value: string; }
 export interface TestCase {
   id: string; title: string; kind: string; priority: string;
-  steps: string; expected: string; status: Status;
+  steps: string; expected: string; status: Status; criterionIds?: string[];
+  testData?: SyntheticTestData[];
 }
-export interface Analysis { clarifications: string[]; assumptions: string[]; model: string; }
+export interface CriterionCoverage { id: string; text: string; caseIds: string[]; }
+export interface Coverage {
+  criteria: CriterionCoverage[];
+  totalCriteria: number;
+  coveredCriteria: number;
+  uncoveredCriteria: Array<{id: string; text: string}>;
+  complete: boolean;
+  reviewStatus?: 'pending_qa_review';
+}
+export interface Analysis {
+  clarifications: string[];
+  assumptions: string[];
+  model: string;
+  coverage?: Coverage;
+  metrics?: GenerationMetrics;
+}
+export interface GenerationMetrics {
+  durationMs: number; initialBatchCount: number; recoveryBatchCount: number;
+  totalBatchCount: number; inputTokens: number | null; outputTokens: number | null; retryCount?: number; validationErrorCount?: number; errorCount?: number;
+}
 export interface Plan { requirements: string; cases: TestCase[]; analysis?: Analysis; }
 export const exampleRequirements = 'El paciente selecciona médico, fecha y horario, e ingresa nombre y WhatsApp para reservar una cita. No se permite reservar un horario ocupado.';
 export const exampleCases: TestCase[] = [

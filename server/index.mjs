@@ -4,7 +4,20 @@ import { pathToFileURL } from 'node:url';
 import packageMetadata from '../package.json' with { type: 'json' };
 import { serveStatic } from './static.mjs';
 import { AppError } from './ai.mjs';
-import { generateOllamaPlan } from './ollama.mjs';
+import { generateOllamaPlan, listOllamaModels } from './ollama.mjs';
+import { AiConfigStore } from './ai-config-store.mjs';
+import {
+  AI_PROVIDER_OLLAMA,
+  DEFAULT_AI_MODEL,
+  isInstalledModel,
+  normalizeAiModel
+} from '../shared/ai-config.mjs';
+import {
+  DEFAULT_GENERATION_BATCH_TIMEOUT_MS,
+  DEFAULT_GENERATION_TOTAL_TIMEOUT_MS,
+  MAX_GENERATION_REQUIREMENT_CHARS,
+  getGenerationTimeouts
+} from '../shared/generation-config.mjs';
 import {
   runPostmanCollection,
   runImportedCollection,
@@ -79,7 +92,7 @@ async function readBody(request) {
   });
   let body;
   try {body = JSON.parse(data);} catch {throw new AppError(400,'No pudimos leer el requisito.');}
-  if (!body || typeof body.requirements !== 'string' || body.requirements.trim().length < 20 || body.requirements.length > 10000) {
+  if (!body || typeof body.requirements !== 'string' || body.requirements.trim().length < 20 || body.requirements.length > MAX_GENERATION_REQUIREMENT_CHARS) {
     throw new AppError(400,'Describe el requisito con entre 20 y 10,000 caracteres.');
   }
   return body.requirements.trim();
@@ -246,33 +259,24 @@ async function readCollectionBody(request) {
   });
 }
 
-async function checkOllama(fetchImpl, model) {
-  try {
-    const result = await fetchImpl(
-      'http://127.0.0.1:11434/api/tags',
-      {
-        signal: AbortSignal.timeout(3000),
-        redirect: 'error'
-      }
-    );
-    if (!result.ok) return { available: false, modelAvailable: false };
-    const data = await result.json();
-    return {
-      available: true,
-      modelAvailable: Array.isArray(data.models) &&
-        data.models.some(item =>
-          item.name === model || item.model === model
-        )
-    };
-  } catch {
-    return { available: false, modelAvailable: false };
-  }
+async function getOllamaStatus(fetchImpl, aiConfig) {
+  const result = await listOllamaModels({ fetchImpl });
+  return {
+    available: result.available,
+    modelAvailable: result.available && isInstalledModel(result.models, aiConfig.model),
+    models: result.models,
+    provider: aiConfig.provider,
+    model: aiConfig.model,
+    defaultModel: DEFAULT_AI_MODEL
+  };
 }
 
 export function createApi({
-  model = 'qwen3:4b',
+  model = DEFAULT_AI_MODEL,
   fetchImpl = fetch,
   timeoutMs = 120000,
+  batchTimeoutMs = DEFAULT_GENERATION_BATCH_TIMEOUT_MS,
+  totalTimeoutMs = DEFAULT_GENERATION_TOTAL_TIMEOUT_MS,
   hourlyLimit = 20,
   now = Date.now,
 
@@ -288,10 +292,31 @@ export function createApi({
   qaDomainStore = new QaDomainStore(),
   qaDocumentStore = new QaDocumentStore(),
   postmanCliCheck = isPostmanCliAvailable,
+  aiConfigStore = new AiConfigStore({ defaultModel: model }),
   staticDirectory
 } = {}) {
   let inFlight = false; let attempts = [];
   let postmanInFlight = false;
+  let aiConfig = null;
+
+  async function getAiConfig() {
+    if (aiConfig) return aiConfig;
+    try {
+      aiConfig = await aiConfigStore.load();
+      return aiConfig;
+    } catch {
+      throw new AppError(500, 'No se pudo leer la configuraciÃ³n local de IA.');
+    }
+  }
+
+  async function getOllamaState() {
+    const config = await getAiConfig();
+    return getOllamaStatus(fetchImpl, config);
+  }
+
+  async function getActiveModel() {
+    return (await getAiConfig()).model;
+  }
 
   async function persistExecution(collectionName, result) {
     try {
@@ -442,13 +467,16 @@ export function createApi({
     const send = (status, body) => { if (!response.destroyed) {response.writeHead(status);response.end(JSON.stringify(body));} };
     if (!permittedOrigin(request)) {request.resume();send(403,{error:'Esta versión funciona únicamente desde tu equipo.'});return;}
     if (request.url === '/api/health' && request.method === 'GET') {
-      const ollama = await checkOllama(fetchImpl, model);
+      const ollama = await getOllamaState();
 
       send(200, {
         status: 'ok',
         aiConfigured: ollama.modelAvailable,
-        provider: 'ollama',
-        model,
+        provider: ollama.provider,
+        model: ollama.model,
+        defaultModel: ollama.defaultModel,
+        models: ollama.models,
+        modelAvailable: ollama.modelAvailable,
         version: packageMetadata.version
       });
 
@@ -468,7 +496,7 @@ export function createApi({
       }
 
       const [ollama, postmanAvailable] = await Promise.all([
-        checkOllama(fetchImpl, model),
+        getOllamaState(),
         postmanCliCheck()
       ]);
       let projectCount = null;
@@ -482,8 +510,10 @@ export function createApi({
 
       send(200, {
         engine: {
-          provider: 'ollama',
-          model,
+          provider: ollama.provider,
+          model: ollama.model,
+          defaultModel: ollama.defaultModel,
+          models: ollama.models,
           available: ollama.available,
           modelAvailable: ollama.modelAvailable
         },
@@ -507,6 +537,72 @@ export function createApi({
           ? 'El índice local de proyectos se puede leer. La integridad de cada espacio se valida al consultarlo.'
           : 'No se pudo leer el índice local de proyectos. Revisa permisos o integridad del almacenamiento.'
       });
+      return;
+    }
+    if (request.url === '/api/ai/models') {
+      if (request.method !== 'GET') {
+        request.resume();
+        response.setHeader('Allow', 'GET');
+        send(405, { error: 'Metodo HTTP no permitido.' });
+        return;
+      }
+      if (request.headers['x-testpilot-action'] !== 'qa-ai-models-read') {
+        request.resume();
+        send(403, { error: 'Solicitud no autorizada.' });
+        return;
+      }
+      const ollama = await getOllamaState();
+      send(200, ollama);
+      return;
+    }
+    if (request.url === '/api/ai/config') {
+      if (request.method !== 'PATCH') {
+        request.resume();
+        response.setHeader('Allow', 'PATCH');
+        send(405, { error: 'Metodo HTTP no permitido.' });
+        return;
+      }
+      if (request.headers['x-testpilot-action'] !== 'qa-ai-config-update') {
+        request.resume();
+        send(403, { error: 'Solicitud no autorizada.' });
+        return;
+      }
+      if (inFlight) {
+        request.resume();
+        send(409, { error: 'No se puede cambiar el modelo durante una generacion activa.' });
+        return;
+      }
+      try {
+        const body = await readQaBody(request);
+        const requestedModel = normalizeAiModel(body?.model);
+        if (body?.provider !== undefined && body.provider !== AI_PROVIDER_OLLAMA) {
+          throw new AppError(400, 'Solo se admite el proveedor Ollama local.');
+        }
+        if (!requestedModel) {
+          throw new AppError(400, 'El modelo local seleccionado no es valido.');
+        }
+        const ollama = await getOllamaState();
+        if (!ollama.available) {
+          throw new AppError(503, 'Ollama no esta disponible.');
+        }
+        if (!isInstalledModel(ollama.models, requestedModel)) {
+          throw new AppError(409, 'El modelo seleccionado no esta instalado. No se cambio la configuracion.');
+        }
+        aiConfig = await aiConfigStore.save({
+          provider: AI_PROVIDER_OLLAMA,
+          model: requestedModel
+        });
+        send(200, {
+          ...ollama,
+          provider: aiConfig.provider,
+          model: aiConfig.model,
+          modelAvailable: true
+        });
+      } catch (error) {
+        send(error instanceof AppError ? error.status : 500, {
+          error: error instanceof AppError ? error.message : 'No se pudo guardar la configuracion local.'
+        });
+      }
       return;
     }
     if (
@@ -871,7 +967,7 @@ export function createApi({
           }
           const analysis = await analyzePostmanFailure({
             record,
-            model,
+            model: await getActiveModel(),
             fetchImpl,
             signal: AbortSignal.any([
               analysisController.signal,
@@ -1178,13 +1274,22 @@ export function createApi({
             exclusions: [],
             conclusion: 'Propuesta pendiente de revisión humana.'
           });
-          const proposal = await generateQaNarrative({
-            snapshot,
-            model,
-            fetchImpl,
-            signal: AbortSignal.timeout(timeoutMs)
-          });
-          send(200, proposal);
+          if (inFlight) {
+            send(429, { error: 'Ollama ya esta atendiendo otra solicitud.' });
+            return;
+          }
+          inFlight = true;
+          try {
+            const proposal = await generateQaNarrative({
+              snapshot,
+              model: await getActiveModel(),
+              fetchImpl,
+              signal: AbortSignal.timeout(timeoutMs)
+            });
+            send(200, proposal);
+          } finally {
+            inFlight = false;
+          }
           return;
         }
 
@@ -1430,7 +1535,7 @@ export function createApi({
         const proposal = await generateQaDefectDraft({
           request: requestResult,
           testCases,
-          model,
+          model: await getActiveModel(),
           fetchImpl,
           signal: AbortSignal.any([
             analysisController.signal,
@@ -1949,6 +2054,15 @@ export function createApi({
     if (request.method !== 'POST') {request.resume();response.setHeader('Allow','POST');send(405,{error:'Usa el botón Generar con IA de la aplicación.'});return;}
     let timeout;
     let acquired = false;
+    const streamProgress = request.headers.accept === 'application/x-ndjson';
+    const writeStreamEvent = (type, payload) => {
+      if (!streamProgress || response.destroyed || response.writableEnded) return;
+      if (!response.headersSent) {
+        response.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+        response.writeHead(200);
+      }
+      response.write(`${JSON.stringify({ type, ...payload })}\n`);
+    };
     const controller = new AbortController();
     const abort = () => { if (!response.writableEnded) controller.abort(); };
     try {
@@ -1960,17 +2074,41 @@ export function createApi({
       }
       inFlight=true;acquired=true;attempts.push(now());
       response.on('close',abort);
-      timeout=setTimeout(()=>controller.abort(),timeoutMs);
+      timeout=setTimeout(
+        () => controller.abort(new DOMException('Generation timed out.', 'TimeoutError')),
+        totalTimeoutMs
+      );
+      request.once('aborted', abort);
       const generated = await generateOllamaPlan({
         requirements,
+        model: await getActiveModel(),
         fetchImpl,
-        signal: controller.signal
+        signal: controller.signal,
+        batchTimeoutMs,
+        totalTimeoutMs,
+        onProgress: event => writeStreamEvent('progress', event)
       });
-      send(200,generated);
+      if (streamProgress) {
+        writeStreamEvent('result', { result: generated });
+        response.end();
+      } else {
+        send(200, generated);
+      }
     } catch (error) {
-      send(error instanceof AppError?error.status:500,{error:error instanceof AppError?error.message:'No pudimos generar el plan. Tus datos anteriores se conservan.'});
+      const errorMessage = error instanceof AppError
+        ? error.message
+        : 'No pudimos generar el plan. Tus datos anteriores se conservan.';
+      if (streamProgress && response.headersSent) {
+        writeStreamEvent('error', { error: errorMessage });
+        response.end();
+      } else {
+        send(error instanceof AppError ? error.status : 500, { error: errorMessage });
+      }
     } finally {
-      clearTimeout(timeout);response.off('close',abort);if(acquired)inFlight=false;
+      clearTimeout(timeout);
+      request.off('aborted', abort);
+      response.off('close',abort);
+      if(acquired)inFlight=false;
     }
   });
   server.requestTimeout=15000;server.headersTimeout=10000;
@@ -1995,6 +2133,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 
   createApi({
     apiPort: port,
-    postmanAllowedUrls
+    postmanAllowedUrls,
+    ...getGenerationTimeouts(process.env)
   }).listen(port, '127.0.0.1', () => console.log(`TestPilot API: http://127.0.0.1:${port}`));
 }

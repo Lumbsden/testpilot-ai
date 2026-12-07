@@ -1,7 +1,7 @@
 import { AppError } from '../ai.mjs';
 import { sanitizeReportText } from './sanitize.mjs';
+import { DEFAULT_AI_MODEL, OLLAMA_CHAT_URL } from '../../shared/ai-config.mjs';
 
-const OLLAMA_URL = 'http://127.0.0.1:11434/api/chat';
 const OUTPUT_KEYS = [
   'incidentSummary',
   'possibleRootCauses',
@@ -237,7 +237,7 @@ export function validateFailureAnalysisOutput(
 
 export async function analyzePostmanFailure({
   record,
-  model = 'qwen3:4b',
+  model = DEFAULT_AI_MODEL,
   fetchImpl = fetch,
   signal = AbortSignal.timeout(120000)
 }) {
@@ -256,7 +256,7 @@ export async function analyzePostmanFailure({
   }
 
   try {
-    const response = await fetchImpl(OLLAMA_URL, {
+    const response = await fetchImpl(OLLAMA_CHAT_URL, {
       method: 'POST',
       redirect: 'error',
       headers: { 'Content-Type': 'application/json' },
