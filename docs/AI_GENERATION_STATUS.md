@@ -1,33 +1,33 @@
-# Estado técnico de generación IA
+# Estado tecnico de generacion IA
 
 Fecha de cierre: 2026-12-07
 Rama: `fix/ai-generation-performance`
-Proveedor validado: Ollama local
 
-## Avances implementados
+## IMPLEMENTADO
 
-- Segmentación adaptativa de criterios y generación secuencial por lotes.
-- Timeouts configurables por lote y para la generación completa.
-- Validación estructural del plan generado y recuperación de criterios omitidos.
-- Catálogo centralizado de datos sintéticos con longitudes deterministas.
-- Compatibilidad con el contrato estructurado `testData` y pasos con `testDataIds`.
-- Rechazo de marcadores desconocidos, malformados, no utilizados o ubicados en campos no autorizados.
-- Rechazo de endpoints, códigos HTTP y mensajes literales inventados cuando no aparecen en el requisito.
-- Métricas de duración, tokens, lotes iniciales, recuperación y lotes totales.
-- Progreso en tiempo real mediante NDJSON, cancelación desde la interfaz y conservación del plan anterior.
-- Cobertura declarada por IA diferenciada de la revisión QA pendiente.
+- Segmentacion adaptativa, lotes secuenciales, timeouts configurables y recuperacion de cobertura.
+- Catalogo centralizado de datos sinteticos, longitudes deterministas y contrato estructurado `testData`.
+- Validacion de marcadores, pasos, criterios, detalles inventados y cobertura declarada.
+- Progreso NDJSON, cancelacion y conservacion del plan anterior.
+- Configuracion multimodelo local centralizada en `shared/ai-config.mjs`.
+- Descubrimiento de modelos instalados mediante `GET /api/tags`.
+- Persistencia local del proveedor y modelo seleccionado en `ai-config.json`.
+- Selector Golden Eclipse en Configuracion con disponibilidad, tamanos, estado de Ollama y bloqueo durante llamadas IA activas.
+- Propagacion del modelo activo a generacion de casos, analisis Postman, defectos e informes.
+- No se habilitan proveedores cloud.
 
-## Resultados de validación
+## PROBADO
 
-Se ejecutaron `npm test`, `npm run build`, `npm run typecheck` y `git diff --check`.
-La regresión quedó en 181 pruebas aprobadas y 0 fallidas; la línea base anterior era de 170 aprobadas.
+La regresion completa de este estado aprobo 184 pruebas y fallo 0. `npm run build`, `npm run typecheck` y `git diff --check` tambien finalizaron correctamente. Se agregaron pruebas de descubrimiento, persistencia, seleccion y bloqueo multimodelo.
 
-La consulta local de Ollama confirmó los modelos instalados qwen3:4b y
-emotron-3-nano:4b. La comparación entre ambos queda pendiente junto con la selección multimodelo.
+La API local de Ollama confirmo estos modelos instalados:
 
-Las ejecuciones reales con `qwen3:4b` usaron requisitos sintéticos sin datos empresariales:
+- `qwen3:4b` (2.5 GB, 4.0B)
+- `nemotron-3-nano:4b` (2.8 GB, 4.0B)
 
-| Tamaño aproximado | Duración | Lotes | Casos | Cobertura |
+Las ejecuciones reales previas con `qwen3:4b` usaron requisitos sinteticos sin datos empresariales:
+
+| Tamano aproximado | Duracion | Lotes | Casos | Cobertura declarada |
 | ---: | ---: | ---: | ---: | ---: |
 | 100 caracteres | 56.6 s | 1 | 3 | 1/1 |
 | 500 caracteres | 59.6 s | 1 | 3 | 1/1 |
@@ -35,18 +35,38 @@ Las ejecuciones reales con `qwen3:4b` usaron requisitos sintéticos sin datos em
 | 3,000 caracteres | 155.6 s | 3 | 9 | 6/7 |
 | 10,000 caracteres | 584.9 s | 10 | 25 | 20/24 |
 
-Las coberturas incompletas se informaron explícitamente; no se fabricaron casos para ocultarlas.
+La cobertura declarada no equivale a cobertura validada por QA. Las coberturas incompletas se conservan y muestran al usuario.
 
-## Seguridad y respaldo
+### Comparacion real secuencial
 
-- El proveedor utilizado es local (`127.0.0.1`); no se habilitan servicios cloud.
-- No se incorporan credenciales, tokens, archivos `.env`, datos empresariales ni evidencias reales.
-- Los archivos locales no relacionados y el archivo accidental `tatus --short` se conservan fuera del commit.
-- No se eliminan archivos locales ni se realiza despliegue.
+Se ejecutaron los dos modelos uno despues de otro con los mismos requisitos sinteticos locales, de longitud exacta 500 y 3,000 caracteres. El benchmark no incluyo informacion empresarial.
 
-## Limitaciones y pendientes
+| Modelo | Entrada | Duracion | Tokens entrada/salida | Lotes | Reintentos | Errores | Casos | Cobertura declarada | Calidad observada |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| qwen3:4b | 500 | 165.1 s | 1,799 / 1,048 | 2 (1 recuperacion) | 1 | 0 | 6 | 3/3 | Positivo, Negativo, Borde; sin marcadores ni longitudes invalidas |
+| qwen3:4b | 3,000 | 175.4 s | 3,025 / 1,785 | 3 (1 recuperacion) | 0 | 0 | 9 | 4/7 | Positivo, Negativo, Borde; sin marcadores ni longitudes invalidas |
+| nemotron-3-nano:4b | 500 | 34.3 s | 913 / 241 | 1 | 0 | 0 | 0 | 0/3 | JSON valido, sin casos; 3 aclaraciones y 4 supuestos |
+| nemotron-3-nano:4b | 3,000 | 37.5 s | 2,338 / 368 | 2 | 0 | 0 | 0 | 0/7 | JSON valido, sin casos; 5 aclaraciones y 6 supuestos |
 
-- El soporte multimodelo local queda pendiente para la siguiente sesión.
-- La configuración todavía mantiene `qwen3:4b` como modelo fijo; falta descubrir modelos con `/api/tags`, seleccionar y persistir el modelo desde Configuración y propagarlo a generación, análisis, defectos e informes.
-- Falta comparar Qwen3:4B y NVIDIA Nemotron 3 Nano 4B con requisitos idénticos y medir duración, tokens, cobertura, errores, reintentos y calidad.
-- La cobertura de requisitos extensos puede permanecer incompleta y requiere revisión QA humana.
+Una segunda comprobacion con criterios de reserva explicitos mostro que Nemotron tambien puede producir casos estructurados (3 casos, 4/5 criterios, 89.9 s) y que el servidor sustituye los datos sinteticos con longitudes exactas. En esa misma entrada Qwen devolvio datos inconsistentes y fue rechazado tras su reintento; no se oculta como aprobado.
+
+## SEGURIDAD Y RESPALDO
+
+- El unico proveedor habilitado es Ollama local en `127.0.0.1`.
+- Los nombres de modelo se validan contra el catalogo local; no se aceptan URLs ni credenciales.
+- No se incorporan secretos, `.env`, datos empresariales ni evidencias reales.
+- `tatus --short`, `tatus -sb` y otros archivos locales no relacionados permanecen fuera del commit.
+
+## LIMITACIONES
+
+- La calidad y cobertura dependen del modelo seleccionado y requieren revision humana.
+- Nemotron cumplio el contrato JSON, pero en el benchmark generico produjo respuestas sin casos; Qwen presento un rechazo por datos inconsistentes en una variante semantica. Esto impide declarar equivalencia de calidad entre modelos.
+- Los tiempos reales son sensibles a carga local CPU/GPU y no deben extrapolarse como SLA.
+- Un modelo instalado puede dejar de estar disponible; la interfaz no cambia silenciosamente a otro modelo.
+- Las metricas de tokens pueden ser nulas si Ollama no las reporta.
+
+## PENDIENTES
+
+- Repetir la comparacion con una bateria mas amplia de requisitos semanticos antes de declarar a Nemotron apto como modelo predeterminado.
+- Revisar con QA los criterios descubiertos como incompletos y los casos rechazados por datos inconsistentes.
+- Mantener pendiente la habilitacion de cualquier proveedor cloud.

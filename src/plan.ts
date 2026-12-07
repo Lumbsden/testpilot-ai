@@ -23,7 +23,7 @@ export interface Analysis {
 }
 export interface GenerationMetrics {
   durationMs: number; initialBatchCount: number; recoveryBatchCount: number;
-  totalBatchCount: number; inputTokens: number | null; outputTokens: number | null;
+  totalBatchCount: number; inputTokens: number | null; outputTokens: number | null; retryCount?: number; validationErrorCount?: number; errorCount?: number;
 }
 export interface Plan { requirements: string; cases: TestCase[]; analysis?: Analysis; }
 export const exampleRequirements = 'El paciente selecciona médico, fecha y horario, e ingresa nombre y WhatsApp para reservar una cita. No se permite reservar un horario ocupado.';

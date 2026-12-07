@@ -28,7 +28,7 @@ Desde una copia del proyecto:
 
 La instalación de dependencias con `npm ci` puede necesitar Internet. La aplicación compilada se sirve desde Node.js en loopback, sin Vite Dev Server. Usa `.\scripts\Stop-TestPilot.ps1` para detener únicamente el proceso registrado de esta instalación y `.\scripts\Diagnose-TestPilot.ps1` para diagnóstico. No se empaquetan Node.js, Ollama ni Postman CLI.
 
-Para IA local, instala Ollama y ejecuta `ollama pull qwen3:4b`. Configura destinos Postman exclusivamente mediante `TESTPILOT_POSTMAN_ALLOWED_URLS` en una configuración local. No copies credenciales, datos empresariales ni `.env` al repositorio.
+Para IA local, instala Ollama. `qwen3:4b` es el modelo predeterminado; desde Configuración se detectan mediante `/api/tags` los modelos instalados (incluido `nemotron-3-nano:4b`), se selecciona uno compatible y la elección se persiste únicamente en el almacenamiento local. Configura destinos Postman exclusivamente mediante `TESTPILOT_POSTMAN_ALLOWED_URLS` en una configuración local. No copies credenciales, datos empresariales ni `.env` al repositorio.
 
 La generación de requisitos de hasta 10,000 caracteres procesa criterios y reglas en segmentos semánticos, con un máximo de tres casos por llamada local. El límite predeterminado es de 300 segundos por lote y 20 minutos para la generación completa; se puede ajustar con `TESTPILOT_GENERATION_BATCH_TIMEOUT_MS` (1,000–600,000) y `TESTPILOT_GENERATION_TOTAL_TIMEOUT_MS` (1,000–3,600,000). El timeout del cliente admite el máximo total configurable. Los planes muestran referencias a criterios sin cobertura; si falla un lote, no se devuelve el resultado parcial.
 

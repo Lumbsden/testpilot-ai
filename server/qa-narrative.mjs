@@ -1,5 +1,6 @@
 import { AppError } from './ai.mjs';
 import { sanitizeReportText } from './postman/sanitize.mjs';
+import { DEFAULT_AI_MODEL, OLLAMA_CHAT_URL } from '../shared/ai-config.mjs';
 
 const NARRATIVE_SCHEMA = {
   type: 'object',
@@ -142,7 +143,7 @@ export function validateQaNarrativeOutput(value) {
 
 export async function generateQaNarrative({
   snapshot,
-  model = 'qwen3:4b',
+  model = DEFAULT_AI_MODEL,
   fetchImpl = fetch,
   signal = AbortSignal.timeout(120000)
 }) {
@@ -153,7 +154,7 @@ export async function generateQaNarrative({
   }
 
   try {
-    const response = await fetchImpl('http://127.0.0.1:11434/api/chat', {
+    const response = await fetchImpl(OLLAMA_CHAT_URL, {
       method: 'POST',
       redirect: 'error',
       headers: { 'Content-Type': 'application/json' },

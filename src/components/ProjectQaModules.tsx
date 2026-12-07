@@ -391,6 +391,7 @@ export default function ProjectQaModules({
     cases: GeneratedTestCase[];
     assumptions: string[];
     clarifications: string[];
+    model: string;
     coverage?: Coverage;
   } | null>(null);
   const [selectedGeneratedIds, setSelectedGeneratedIds] = useState<string[]>([]);
@@ -660,6 +661,7 @@ export default function ProjectQaModules({
         cases: generated.cases,
         assumptions: generated.assumptions,
         clarifications: generated.clarifications,
+        model: generated.model,
         coverage: generated.coverage
       });
       setSelectedGeneratedIds(generated.cases.map(item => item.id));
@@ -1117,7 +1119,7 @@ export default function ProjectQaModules({
               </button>
             </div>
             <p>
-              Ollama utilizó el título, descripción y criterios de aceptación de
+              Modelo utilizado: <strong>{generatedDraft.model}</strong>. Ollama utilizó el título, descripción y criterios de aceptación de
               este requisito. Revisa y selecciona los casos que quieras guardar;
               aún no se han añadido al proyecto.
             </p>

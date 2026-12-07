@@ -1698,6 +1698,32 @@ body {
   box-shadow: 0 0 8px #00ff6680;
 }
 
+.tp-settings-model-picker {
+  display: grid;
+  gap: 7px;
+  margin-top: 16px;
+}
+
+.tp-settings-model-picker span {
+  color: var(--tp-muted);
+  font-size: 11px;
+}
+
+.tp-settings-model-picker select {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--tp-border-hover);
+  border-radius: 7px;
+  background: #171323;
+  color: var(--tp-text);
+  font: inherit;
+}
+
+.tp-settings-model-picker select:disabled {
+  cursor: not-allowed;
+  opacity: .7;
+}
+
 .tp-settings-card > p,
 .tp-settings-note {
   color: var(--tp-muted);

@@ -10,9 +10,14 @@ import {
   MAX_GENERATION_BATCH_CHARS,
   MAX_GENERATION_REQUIREMENT_CHARS
 } from '../shared/generation-config.mjs';
+import {
+  DEFAULT_AI_MODEL,
+  OLLAMA_CHAT_URL,
+  OLLAMA_TAGS_URL,
+  normalizeAiModel,
+  normalizeOllamaModel
+} from '../shared/ai-config.mjs';
 
-const OLLAMA_URL = 'http://127.0.0.1:11434/api/chat';
-const MODEL = 'qwen3:4b';
 const MAX_SIMPLE_CRITERIA_PER_BATCH = 5;
 const MAX_COMPLEX_CRITERIA_PER_BATCH = 3;
 
@@ -55,6 +60,23 @@ REGLAS OBLIGATORIAS:
 - Responde únicamente en español.
 - Respeta estrictamente el esquema JSON.
 `;
+
+export async function listOllamaModels({ fetchImpl = fetch, signal } = {}) {
+  try {
+    const response = await fetchImpl(OLLAMA_TAGS_URL, {
+      signal: signal ?? AbortSignal.timeout(3000),
+      redirect: 'error'
+    });
+    if (!response.ok) return { available: false, models: [] };
+    const data = await response.json();
+    const models = Array.isArray(data.models)
+      ? data.models.map(normalizeOllamaModel).filter(Boolean)
+      : [];
+    return { available: true, models };
+  } catch {
+    return { available: false, models: [] };
+  }
+}
 
 const dependencyPattern =
   /\b(?:depende|dependiente|antes de|después de|despues de|siempre que|solo si|únicamente si|unicamente si|lo anterior|criterio\s+\d+|(?:AC|CA)[- ]?\d+)\b/i;
@@ -243,8 +265,13 @@ async function generateBatch({
   fetchImpl,
   signal,
   batchTimeoutMs,
+  model,
   attempt = 1
 }) {
+  if (!normalizeAiModel(model)) {
+    throw new AppError(400, 'El modelo local seleccionado no es vÃ¡lido.');
+  }
+
   const started = performance.now();
   const batchTimeout = createTimeoutSignal(batchTimeoutMs);
   const batchSignal = AbortSignal.any([signal, batchTimeout.signal]);
@@ -264,13 +291,13 @@ async function generateBatch({
   try {
     const schema = structuredClone(planSchema);
     schema.properties.cases.items.properties.criterionIds.items.enum = ids;
-    const response = await fetchWithAbort(fetchImpl, OLLAMA_URL, {
+    const response = await fetchWithAbort(fetchImpl, OLLAMA_CHAT_URL, {
       method: 'POST',
       redirect: 'error',
       headers: { 'Content-Type': 'application/json' },
       signal: batchSignal,
       body: JSON.stringify({
-        model: MODEL,
+        model,
         stream: false,
         think: false,
         format: schema,
@@ -387,6 +414,8 @@ async function generateBatchWithRetry(options) {
       throw error;
     }
 
+    options.onRetry?.(error);
+
     if (options.signal.aborted) {
       throw abortError(options.signal);
     }
@@ -400,6 +429,7 @@ async function generateBatchWithRetry(options) {
 
 export async function generateOllamaPlan({
   requirements,
+  model = DEFAULT_AI_MODEL,
   fetchImpl = fetch,
   signal = new AbortController().signal,
   batchTimeoutMs = DEFAULT_GENERATION_BATCH_TIMEOUT_MS,
@@ -423,6 +453,10 @@ export async function generateOllamaPlan({
     throw new AppError(500, 'La configuración de tiempo de generación no es válida.');
   }
 
+  if (!normalizeAiModel(model)) {
+    throw new AppError(400, 'El modelo local seleccionado no es vÃ¡lido.');
+  }
+
   const started = performance.now();
   const totalTimeout = createTimeoutSignal(totalTimeoutMs);
   const overallSignal = AbortSignal.any([signal, totalTimeout.signal]);
@@ -438,6 +472,9 @@ export async function generateOllamaPlan({
   let outputTokens = 0;
   let measuredInputTokens = false;
   let measuredOutputTokens = false;
+  let retryCount = 0;
+  let validationErrorCount = 0;
+  let errorCount = 0;
   reportProgress(onProgress, {
     phase: 'generating',
     completedBatches: 0,
@@ -453,7 +490,12 @@ export async function generateOllamaPlan({
         batchNumber: index + 1,
         fetchImpl,
         signal: overallSignal,
-        batchTimeoutMs
+        batchTimeoutMs,
+        model,
+        onRetry: () => {
+          retryCount++;
+          validationErrorCount++;
+        }
       });
       completedBatches++;
       if (batch.batchMetric.inputTokens !== null) {
@@ -556,9 +598,12 @@ export async function generateOllamaPlan({
         recoveryBatchCount: segments.length - initialBatchCount,
         totalBatchCount: segments.length,
         inputTokens: measuredInputTokens ? inputTokens : null,
-        outputTokens: measuredOutputTokens ? outputTokens : null
+        outputTokens: measuredOutputTokens ? outputTokens : null,
+        retryCount,
+        validationErrorCount,
+        errorCount
       },
-      model: MODEL,
+      model,
       provider: 'ollama'
     };
 
@@ -580,6 +625,7 @@ export async function generateOllamaPlan({
     });
     return result;
   } catch (error) {
+    errorCount++;
     const finishReason = overallSignal.aborted
       ? overallSignal.reason?.name === 'TimeoutError'
         ? 'total_timeout'

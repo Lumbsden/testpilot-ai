@@ -114,7 +114,10 @@ export async function generateTestPlan(requirements, {
     Number.isInteger(metrics.totalBatchCount) &&
     metrics.totalBatchCount === metrics.initialBatchCount + metrics.recoveryBatchCount &&
     (metrics.inputTokens === null || Number.isInteger(metrics.inputTokens)) &&
-    (metrics.outputTokens === null || Number.isInteger(metrics.outputTokens))
+    (metrics.outputTokens === null || Number.isInteger(metrics.outputTokens)) &&
+    (metrics.retryCount === undefined || (Number.isInteger(metrics.retryCount) && metrics.retryCount >= 0)) &&
+    (metrics.validationErrorCount === undefined || (Number.isInteger(metrics.validationErrorCount) && metrics.validationErrorCount >= 0)) &&
+    (metrics.errorCount === undefined || (Number.isInteger(metrics.errorCount) && metrics.errorCount >= 0))
   );
 
   try {
