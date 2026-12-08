@@ -42,7 +42,7 @@ REGLAS OBLIGATORIAS:
 - Para campos obligatorios, comprueba la ausencia del valor.
 - Para restricciones numericas, comprueba los limites aplicables.
 - Cada caso debe incluir testData, incluso si es un arreglo vacio.
-- Para datos sinteticos declara en testData objetos {id,type,length}; type solo puede ser text, password o email.
+- Para datos sinteticos declara {id,type,length} para text o password y solo {id,type} para email.
 - text y password requieren length entre 1 y 256; email no admite length.
 - steps es un arreglo de objetos {instruction,testDataIds}; testDataIds solo contiene IDs declarados en testData para ese caso.
 - Ejemplo: testData [{"id":"password_min","type":"password","length":7}] y steps [{"instruction":"Ingresar la clave","testDataIds":["password_min"]}].

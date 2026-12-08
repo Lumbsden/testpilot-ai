@@ -2,6 +2,7 @@ export const MAX_TEST_DATA_LENGTH = 256;
 const ASCII_PATTERN = 'Abcd1234';
 const EMAIL_VALUE = 'qa.user@example.com';
 const TEST_DATA_ID_PATTERN = /^[a-z][a-z0-9_]{0,31}$/;
+export const testDataIdSchema = { type: 'string', pattern: TEST_DATA_ID_PATTERN.source };
 
 export const SYNTHETIC_DATA_CATALOG = Object.freeze({
   text: Object.freeze({ requiresLength: true, generate: generateExactLength }),

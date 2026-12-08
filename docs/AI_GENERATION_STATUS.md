@@ -65,6 +65,17 @@ Una segunda comprobacion con criterios de reserva explicitos mostro que Nemotron
 - Un modelo instalado puede dejar de estar disponible; la interfaz no cambia silenciosamente a otro modelo.
 - Las metricas de tokens pueden ser nulas si Ollama no las reporta.
 
+## Seguimiento del rechazo de Qwen en reservas
+
+Sobre la base `d51a166`, Qwen3:4b devolvió `email_valid` con `type: "email", length: 25` en los cuatro intentos de reservas (dos por entrada). El esquema enviado a Ollama permitía ese campo. El validador lo rechazó con `AI_INVALID_TEST_DATA`. Al reproducir las cuatro respuestas con el validador original, quitar solo la longitud del correo en copias de diagnóstico permitió validar las cuatro. La corrección deriva del catálogo un esquema específico por tipo y mantiene el control del servidor.
+
+| Entrada sintética | SHA-256 | Casos entregados después | Declarada | Revisión del diseño |
+|---|---|---:|---:|---|
+| Reservas, 500 caracteres | `24b4378f1215d8689c2bbbae1059138b198a88a04e01a05ca61ac1621abd7b00` | 5 | 4/5 | 1 completa, 3 parciales, 1 sin cubrir |
+| Reservas, 3.000 caracteres | `30c0a5e2d368e286767dfdebadb19697f6ec5915c29575a4f442970626164fac` | 9 | 7/7 | 7 parciales |
+
+Ambas generaciones terminaron sin reintentos por validación. En la corta quedó sin caso el tratamiento de entradas no confiables. En la larga, el escenario de borde usa una política de contraseñas ausente del requisito. La revisión evalúa el diseño; la ejecución funcional y aprobación humana de los casos siguen pendientes.
+
 ## PENDIENTES
 
 - Repetir la comparacion con una bateria mas amplia de requisitos semanticos antes de declarar a Nemotron apto como modelo predeterminado.
