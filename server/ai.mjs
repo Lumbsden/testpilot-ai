@@ -1,8 +1,10 @@
 import { MAX_GENERATION_BATCH_CASES } from '../shared/generation-config.mjs';
 import {
   MAX_TEST_DATA_LENGTH,
+  SYNTHETIC_DATA_CATALOG,
   createSyntheticValue,
-  parseLegacySyntheticMarker
+  parseLegacySyntheticMarker,
+  testDataIdSchema
 } from './qa-test-data.mjs';
 
 export class AppError extends Error {
@@ -18,14 +20,13 @@ const testDataSchema = {
   type: 'array',
   maxItems: 8,
   items: {
-    type: 'object',
-    additionalProperties: false,
-    required: ['id', 'type'],
-    properties: {
-      id: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,31}$' },
-      type: { type: 'string', enum: ['text', 'password', 'email'] },
-      length: { type: 'integer', minimum: 1, maximum: MAX_TEST_DATA_LENGTH }
-    }
+    oneOf: Object.entries(SYNTHETIC_DATA_CATALOG).map(([type, { requiresLength }]) => {
+      const properties = { id: testDataIdSchema, type: { const: type } };
+      if (requiresLength) {
+        properties.length = { type: 'integer', minimum: 1, maximum: MAX_TEST_DATA_LENGTH };
+      }
+      return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
+    })
   }
 };
 
@@ -69,7 +70,7 @@ export const planSchema = {
                   type: 'array',
                   maxItems: 4,
                   uniqueItems: true,
-                  items: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,31}$' }
+                  items: testDataIdSchema
                 }
               }
             }

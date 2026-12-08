@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateGeneratedPlan } from './ai.mjs';
+import { planSchema, validateGeneratedPlan } from './ai.mjs';
+import { MAX_TEST_DATA_LENGTH, SYNTHETIC_DATA_CATALOG } from './qa-test-data.mjs';
 
 const options = {
   criterionIds: ['CRIT-001']
@@ -182,12 +183,46 @@ test('Rechaza endpoints, codigos HTTP y mensajes literales inventados', () => {
     sourceText: 'Invocar /api/admin y esperar HTTP 201 con mensaje Creado.'
   }));
 });
-test('El esquema usa pasos estructurados sin marcadores libres', async () => {
-  const { planSchema } = await import('./ai.mjs');
+test('El esquema usa pasos estructurados sin marcadores libres', () => {
   const caseProperties = planSchema.properties.cases.items.properties;
   assert.equal(caseProperties.steps.type, 'array');
   assert.deepEqual(caseProperties.steps.items.required, ['instruction', 'testDataIds']);
   assert.equal(caseProperties.expected.pattern, undefined);
+});
+
+test('El esquema de Ollama exige longitud solo para los tipos que la admiten', () => {
+  const variants = planSchema.properties.cases.items.properties.testData.items.oneOf;
+  assert.ok(Array.isArray(variants), 'Cada tipo debe tener su propio contrato');
+  assert.deepEqual(variants.map(v => v.properties.type.const), Object.keys(SYNTHETIC_DATA_CATALOG));
+  for (const variant of variants) {
+    const type = variant.properties.type.const;
+    assert.equal(variant.additionalProperties, false);
+    if (type === 'email') {
+      assert.deepEqual(variant.required, ['id', 'type']);
+      assert.equal(variant.properties.length, undefined);
+    } else {
+      assert.deepEqual(variant.required, ['id', 'type', 'length']);
+      assert.deepEqual(variant.properties.length, {
+        type: 'integer', minimum: 1, maximum: MAX_TEST_DATA_LENGTH
+      });
+    }
+  }
+});
+
+test('Una reserva rechaza email con longitud y acepta el mismo caso con email válido', () => {
+  const plan = createPlan('Completar y confirmar');
+  const item = plan.cases[0];
+  item.steps = [{ instruction: 'Ingresar nombre y correo', testDataIds: ['name_valid', 'email_valid'] }];
+  item.testData = [
+    { id: 'name_valid', type: 'text', length: 10 },
+    { id: 'email_valid', type: 'email', length: 25 }
+  ];
+  assert.throws(() => validateGeneratedPlan(plan, options), { code: 'AI_INVALID_TEST_DATA' });
+  delete item.testData[1].length;
+  const [accepted] = validateGeneratedPlan(plan, options).cases;
+  assert.match(accepted.steps, /email_valid=qa\.user@example\.com/);
+  delete item.testData[0].length;
+  assert.throws(() => validateGeneratedPlan(plan, options), { code: 'AI_INVALID_TEST_DATA' });
 });
 test('Renderiza pasos estructurados con datos deterministas', () => {
   const plan = createPlan('contenido legado');

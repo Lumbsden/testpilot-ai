@@ -1,0 +1,5 @@
+AC-001: Crear una reserva con nombre y correo ficticios en un horario disponible.
+AC-002: Rechazar la reserva si falta el correo obligatorio.
+AC-003: Impedir una segunda reserva del mismo horario.
+AC-004: No duplicar la reserva al repetir la confirmacion.
+AC-005: Validar entradas no confiables sin exponer datos sensibles. Contexto sintetico de medicion local; no agrega reglas de negocio ni datos reales. Contexto sintetico de medicion local; no agrega reglas de negocio ni datos reales.xxxxxxxxxxx
