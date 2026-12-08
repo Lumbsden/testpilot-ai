@@ -71,8 +71,10 @@ Sobre la base `d51a166`, Qwen3:4b devolvió `email_valid` con `type: "email", le
 
 | Entrada sintética | SHA-256 | Casos entregados después | Declarada | Revisión del diseño |
 |---|---|---:|---:|---|
-| Reservas, 500 caracteres | `24b4378f1215d8689c2bbbae1059138b198a88a04e01a05ca61ac1621abd7b00` | 5 | 4/5 | 1 completa, 3 parciales, 1 sin cubrir |
-| Reservas, 3.000 caracteres | `30c0a5e2d368e286767dfdebadb19697f6ec5915c29575a4f442970626164fac` | 9 | 7/7 | 7 parciales |
+| [Reservas, 500 caracteres](fixtures/reservas/reservas-500.txt) | `24b4378f1215d8689c2bbbae1059138b198a88a04e01a05ca61ac1621abd7b00` | 5 | 4/5 | 1 completa, 3 parciales, 1 sin cubrir |
+| [Reservas, 3.000 caracteres](fixtures/reservas/reservas-3000.txt) | `30c0a5e2d368e286767dfdebadb19697f6ec5915c29575a4f442970626164fac` | 9 | 7/7 | 7 parciales |
+
+Para reproducir el benchmark, lee el archivo completo como UTF-8 y pásalo al generador tal cual, incluido el relleno. Puedes verificar sus bytes desde la raíz del repositorio con `Get-FileHash docs/fixtures/reservas/*.txt -Algorithm SHA256` en PowerShell.
 
 Ambas generaciones terminaron sin reintentos por validación. En la corta quedó sin caso el tratamiento de entradas no confiables. En la larga, el escenario de borde usa una política de contraseñas ausente del requisito. La revisión evalúa el diseño; la ejecución funcional y aprobación humana de los casos siguen pendientes.
 
