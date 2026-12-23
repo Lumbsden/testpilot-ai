@@ -46,6 +46,8 @@ Ejecuta `npm test`, `npm run build`, `npx tsc --noEmit -p tsconfig.json` y `git 
 
 ## Documentación
 
+[Calidad de los casos y comparación de cuatro modelos locales](docs/QA_MODEL_COMPARISON.md)
+
 [Configuración local de Ollama](docs/AI_SETUP.md) · [Arquitectura](docs/ARCHITECTURE.md) · [Estado y riesgos del piloto](docs/LOCAL_PILOT_READINESS.md) · [Verificación](docs/VALIDATION.md)
 
 Licencia: [MIT](LICENSE).

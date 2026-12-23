@@ -1,4 +1,5 @@
 
+import { prepareGeneration, expandActions, reviewBatch, unverifiedCriteria } from './generation-quality.mjs';
 import {
   AppError,
   planSchema,
@@ -261,6 +262,7 @@ async function fetchWithAbort(fetchImpl, url, options) {
 
 async function generateBatch({
   criteria,
+  existingCases,
   batchNumber,
   fetchImpl,
   signal,
@@ -291,6 +293,10 @@ async function generateBatch({
   try {
     const schema = structuredClone(planSchema);
     schema.properties.cases.items.properties.criterionIds.items.enum = ids;
+    const limit = existingCases.length
+      ? Math.min(criteria.length, schema.properties.cases.maxItems)
+      : schema.properties.cases.maxItems;
+    const compact = prepareGeneration(schema, criteria, limit, existingCases);
     const response = await fetchWithAbort(fetchImpl, OLLAMA_CHAT_URL, {
       method: 'POST',
       redirect: 'error',
@@ -309,15 +315,17 @@ async function generateBatch({
         messages: [
           {
             role: 'system',
-            content: SYSTEM_PROMPT + (
-              attempt > 1
+            content: (compact?.prompt ?? SYSTEM_PROMPT) + (
+              attempt > 1 && compact
+                ? '\nCORRECCION: Verifica las referencias y los datos de cada acción. Usa solo el esquema indicado.'
+                : attempt > 1
                 ? '\nCORRECCION: La salida anterior incumplio el contrato. Usa steps estructurados con instruction y testDataIds; no escribas marcadores ni valores sinteticos en ningun texto.'
                 : ''
             )
           },
           {
             role: 'user',
-            content: JSON.stringify({
+            content: JSON.stringify(compact?.input ?? {
               criteria: criteria.map(({ id, text }) => ({ id, text }))
             })
           }
@@ -364,17 +372,21 @@ async function generateBatch({
 
     let plan;
     try {
+      if (compact) expandActions(value, criteria);
       plan = validateGeneratedPlan(value, {
         criterionIds: ids,
         sourceText: criteria.map(item => item.text).join('\\n'),
         allowEmptyCases: true
       });
+      reviewBatch(plan, criteria);
     } catch (error) {
       metric.finishReason = 'validation_error';
       metric.validationErrors++;
       throw error;
     }
 
+    metric.mode = compact ? 'compact' : 'standard';
+    metric.rejectedCases = plan.rejectedCount;
     metric.casesGenerated = plan.cases.length;
     metric.durationMs = Math.round(performance.now() - started);
     plan.batchMetric = {
@@ -467,6 +479,8 @@ export async function generateOllamaPlan({
   const assumptions = [];
   const clarifications = [];
   const seenCases = new Map();
+  const claimed = new Set();
+  let rejectedCaseCount = 0;
   let completedBatches = 0;
   let inputTokens = 0;
   let outputTokens = 0;
@@ -487,6 +501,7 @@ export async function generateOllamaPlan({
       if (overallSignal.aborted) throw abortError(overallSignal);
       const batch = await generateBatchWithRetry({
         criteria: segments[index],
+        existingCases: index >= initialBatchCount ? cases : [],
         batchNumber: index + 1,
         fetchImpl,
         signal: overallSignal,
@@ -498,6 +513,8 @@ export async function generateOllamaPlan({
         }
       });
       completedBatches++;
+      rejectedCaseCount += batch.rejectedCount;
+      for (const id of batch.claimedIds) claimed.add(id);
       if (batch.batchMetric.inputTokens !== null) {
         inputTokens += batch.batchMetric.inputTokens;
         measuredInputTokens = true;
@@ -590,6 +607,8 @@ export async function generateOllamaPlan({
         coveredCriteria: coverageCriteria.length - uncoveredCriteria.length,
         uncoveredCriteria,
         complete: uncoveredCriteria.length === 0,
+        declaredCriterionIds: criteria.filter(c => claimed.has(c.id)).map(c => c.id),
+        unverifiedCriterionIds: unverifiedCriteria(coverageCriteria),
         reviewStatus: 'pending_qa_review'
       },
       metrics: {
@@ -599,6 +618,7 @@ export async function generateOllamaPlan({
         totalBatchCount: segments.length,
         inputTokens: measuredInputTokens ? inputTokens : null,
         outputTokens: measuredOutputTokens ? outputTokens : null,
+        rejectedCaseCount,
         retryCount,
         validationErrorCount,
         errorCount
