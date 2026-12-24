@@ -1,5 +1,6 @@
+import { findGenerationProfile } from '../shared/generation-profiles.mjs';
 
-import { prepareGeneration, expandActions, reviewBatch, unverifiedCriteria } from './generation-quality.mjs';
+import { prepareGeneration, expandActions, reviewBatch, unverifiedCriteria, needsClarificationOnly } from './generation-quality.mjs';
 import {
   AppError,
   planSchema,
@@ -8,6 +9,7 @@ import {
 import {
   DEFAULT_GENERATION_BATCH_TIMEOUT_MS,
   DEFAULT_GENERATION_TOTAL_TIMEOUT_MS,
+  MAX_GENERATION_BATCH_CASES,
   MAX_GENERATION_BATCH_CHARS,
   MAX_GENERATION_REQUIREMENT_CHARS
 } from '../shared/generation-config.mjs';
@@ -165,7 +167,7 @@ function isComplexCriterion(criterion) {
   return content.length > 700 || dependencyPattern.test(content);
 }
 
-function segmentCriteria(criteria) {
+function segmentCriteria(criteria, simpleLimit = MAX_SIMPLE_CRITERIA_PER_BATCH) {
   const segments = [];
   let current = [];
   let currentLength = 0;
@@ -179,7 +181,7 @@ function segmentCriteria(criteria) {
       Math.round(MAX_GENERATION_BATCH_CHARS * 1.5);
     const criteriaLimit = [...current, criterion].some(isComplexCriterion)
       ? MAX_COMPLEX_CRITERIA_PER_BATCH
-      : MAX_SIMPLE_CRITERIA_PER_BATCH;
+      : simpleLimit;
 
     if (
   current.length &&
@@ -261,8 +263,10 @@ async function fetchWithAbort(fetchImpl, url, options) {
 }
 
 async function generateBatch({
+  profile,
   criteria,
   existingCases,
+  recovering,
   batchNumber,
   fetchImpl,
   signal,
@@ -293,7 +297,7 @@ async function generateBatch({
   try {
     const schema = structuredClone(planSchema);
     schema.properties.cases.items.properties.criterionIds.items.enum = ids;
-    const limit = existingCases.length
+    const limit = recovering || existingCases.length
       ? Math.min(criteria.length, schema.properties.cases.maxItems)
       : schema.properties.cases.maxItems;
     const compact = prepareGeneration(schema, criteria, limit, existingCases);
@@ -315,7 +319,13 @@ async function generateBatch({
         messages: [
           {
             role: 'system',
-            content: (compact?.prompt ?? SYSTEM_PROMPT) + (
+            content: (compact?.prompt ?? SYSTEM_PROMPT) +
+              (profile && schema.properties.cases.maxItems > 0
+                ? '\nDescribe en action o en los pasos quién intenta la operación, con qué permisos y en qué estado. Empieza por intentar la acción, nunca por rechazarla. No copies el resultado en el paso.'
+                : '') +
+              (profile === 'exhaustive' && schema.properties.cases.maxItems > 0
+                ? '\nEn cada acción incluye literalmente el rol y el estado de sesión indicados, si existen. Indica el verbo de la operación y todas las cantidades en cifras. Ante una denegación, escribe «Intentar» y la operación. No añadas condiciones ni causas.'
+                : '') + (
               attempt > 1 && compact
                 ? '\nCORRECCION: Verifica las referencias y los datos de cada acción. Usa solo el esquema indicado.'
                 : attempt > 1
@@ -345,6 +355,10 @@ async function generateBatch({
     if (batchSignal.aborted) {
       throw abortError(signal, !signal.aborted && batchTimeout.signal.aborted);
     }
+    if (profile && data.model !== model) {
+      metric.finishReason = 'unexpected_model';
+      throw new AppError(502, 'Ollama no confirmó el modelo del perfil solicitado.');
+    }
     metric.inputTokens = Number.isSafeInteger(data.prompt_eval_count)
       ? data.prompt_eval_count
       : null;
@@ -372,7 +386,7 @@ async function generateBatch({
 
     let plan;
     try {
-      if (compact) expandActions(value, criteria);
+      if (compact) expandActions(value, criteria, profile);
       plan = validateGeneratedPlan(value, {
         criterionIds: ids,
         sourceText: criteria.map(item => item.text).join('\\n'),
@@ -441,6 +455,7 @@ async function generateBatchWithRetry(options) {
 
 export async function generateOllamaPlan({
   requirements,
+  profile,
   model = DEFAULT_AI_MODEL,
   fetchImpl = fetch,
   signal = new AbortController().signal,
@@ -469,15 +484,23 @@ export async function generateOllamaPlan({
     throw new AppError(400, 'El modelo local seleccionado no es vÃ¡lido.');
   }
 
+  const policy = findGenerationProfile(profile);
+  if (profile !== undefined && !policy) {
+    throw new AppError(400, 'Perfil de generación desconocido.');
+  }
+  if (policy) model = policy.model;
+
   const started = performance.now();
   const totalTimeout = createTimeoutSignal(totalTimeoutMs);
   const overallSignal = AbortSignal.any([signal, totalTimeout.signal]);
   const criteria = extractCriteria(requirements);
-  const segments = segmentCriteria(criteria);
+  // One explicit criterion per available case keeps longer inputs in bounded groups.
+  const segments = segmentCriteria(criteria, policy ? MAX_GENERATION_BATCH_CASES : MAX_SIMPLE_CRITERIA_PER_BATCH);
   const initialBatchCount = segments.length;
   const cases = [];
   const assumptions = [];
   const clarifications = [];
+  const reviewIssues = new Map();
   const seenCases = new Map();
   const claimed = new Set();
   let rejectedCaseCount = 0;
@@ -497,11 +520,24 @@ export async function generateOllamaPlan({
   });
 
   try {
+    if (policy) {
+      if (overallSignal.aborted) throw abortError(overallSignal);
+      const catalog = await listOllamaModels({
+        fetchImpl, signal: AbortSignal.any([overallSignal, AbortSignal.timeout(5000)])
+      });
+      if (overallSignal.aborted) throw abortError(overallSignal);
+      if (!catalog.available) throw new AppError(503, 'No se pudo consultar Ollama local.');
+      if (!catalog.models.some(item => item.name === model)) {
+        throw new AppError(409, 'El perfil ' + policy.label + ' requiere instalar ' + model + ' en Ollama.');
+      }
+    }
     for (let index = 0; index < segments.length; index++) {
       if (overallSignal.aborted) throw abortError(overallSignal);
       const batch = await generateBatchWithRetry({
+        profile,
         criteria: segments[index],
         existingCases: index >= initialBatchCount ? cases : [],
+        recovering: Boolean(policy && index >= initialBatchCount),
         batchNumber: index + 1,
         fetchImpl,
         signal: overallSignal,
@@ -524,7 +560,11 @@ export async function generateOllamaPlan({
         measuredOutputTokens = true;
       }
       assumptions.push(...batch.assumptions);
-      clarifications.push(...batch.clarifications);
+      for (const message of batch.clarifications) {
+        const id = batch.reviewIssues.get(message);
+        if (policy && id) reviewIssues.set(message, id);
+        else clarifications.push(message);
+      }
 
       for (const item of batch.cases) {
         const key = [
@@ -555,21 +595,25 @@ export async function generateOllamaPlan({
       // Una sola pasada adicional para criterios sin cobertura.
       if (
         index + 1 === initialBatchCount &&
-        cases.length > 0
+        policy?.recovery !== 'none' &&
+        (cases.length > 0 || policy?.recovery === 'individual')
       ) {
         const coveredIds = new Set(
           cases.flatMap(item => item.criterionIds)
         );
 
-        const recoverySegments = segments
+        const missingGroups = segments
           .slice(0, initialBatchCount)
           .map(segment =>
             segment.filter(
-              criterion => !coveredIds.has(criterion.id)
+              criterion => !coveredIds.has(criterion.id) && (!policy || !needsClarificationOnly(criterion.text))
             )
           )
           .filter(segment => segment.length > 0);
 
+        const recoverySegments = policy?.recovery === 'individual'
+          ? missingGroups.flat().map(item => [item])
+          : missingGroups;
         if (recoverySegments.length > 0) {
           segments.push(...recoverySegments);
           reportProgress(onProgress, {
@@ -589,6 +633,10 @@ export async function generateOllamaPlan({
         caseIdsByCriterion.get(criterionId)?.push(item.id);
       }
     });
+    // Only internal rejection notices expire when a later case covers the criterion.
+    for (const [message, id] of reviewIssues) {
+      if (!caseIdsByCriterion.get(id)?.length) clarifications.push(message);
+    }
     const coverageCriteria = criteria.map(({ id, text }) => ({
       id,
       text,
@@ -624,6 +672,7 @@ export async function generateOllamaPlan({
         errorCount
       },
       model,
+      ...(policy ? { profile: policy.id } : {}),
       provider: 'ollama'
     };
 

@@ -1,3 +1,5 @@
+import { GenerationProfiles, useGenerationProfile } from './GenerationProfiles';
+import { findGenerationProfile, type GenerationProfileId } from '../../shared/generation-profiles.mjs';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   BarChart3,
@@ -385,6 +387,7 @@ export default function ProjectQaModules({
   const [editingId, setEditingId] = useState('');
   const [executionCaseId, setExecutionCaseId] = useState('');
   const [form, setForm] = useState<FormValues>(emptyForm);
+  const profileState = useGenerationProfile(section === 'requirements' && !archived);
   const [generatingRequirementId, setGeneratingRequirementId] = useState('');
   const [generatedDraft, setGeneratedDraft] = useState<{
     requirement: Requirement;
@@ -392,6 +395,7 @@ export default function ProjectQaModules({
     assumptions: string[];
     clarifications: string[];
     model: string;
+    profile?: GenerationProfileId;
     coverage?: Coverage;
   } | null>(null);
   const [selectedGeneratedIds, setSelectedGeneratedIds] = useState<string[]>([]);
@@ -636,7 +640,7 @@ export default function ProjectQaModules({
   useEffect(() => () => generationController.current?.abort(), []);
 
   async function generateCasesForRequirement(requirement: Requirement) {
-    if (generatingRequirementId || archived) return;
+    if (generatingRequirementId || archived || !profileState.ready) return;
     const controller = new AbortController();
     generationController.current = controller;
     setGenerationProgress({ phase: 'generating', completedBatches: 0, totalBatches: 0, casesGenerated: 0 });
@@ -653,6 +657,7 @@ export default function ProjectQaModules({
         )
       ].join('\n');
       const generated = await generateTestPlan(source, {
+        profile: profileState.profile,
         signal: controller.signal,
         onProgress: setGenerationProgress
       });
@@ -662,6 +667,7 @@ export default function ProjectQaModules({
         assumptions: generated.assumptions,
         clarifications: generated.clarifications,
         model: generated.model,
+        profile: generated.profile,
         coverage: generated.coverage
       });
       setSelectedGeneratedIds(generated.cases.map(item => item.id));
@@ -816,6 +822,9 @@ export default function ProjectQaModules({
                 <div><h3 id="qa-requirements-title"><FileCheck2 size={18} /> Requisitos y criterios de aceptación</h3><p>Los criterios se conservan como texto verificable y requieren revisión humana.</p></div>
                 {!archived && <button type="button" className="primary" onClick={() => openCreate('requirement')}><Plus size={15} /> Añadir requisito</button>}
               </div>
+              {!archived && data.requirements.length > 0 && (
+                <GenerationProfiles state={profileState} busy={!!generatingRequirementId} />
+              )}
               {data.requirements.length === 0 ? (
                 <div className="qa-empty">Este proyecto aún no tiene requisitos.</div>
               ) : (
@@ -835,7 +844,7 @@ export default function ProjectQaModules({
                           <button
                             type="button"
                             className="qa-inline-action"
-                            disabled={generatingRequirementId !== ''}
+                            disabled={generatingRequirementId !== '' || !profileState.ready}
                             onClick={() => void generateCasesForRequirement(requirement)}
                           >
                             <Sparkles size={14} />
@@ -1119,7 +1128,7 @@ export default function ProjectQaModules({
               </button>
             </div>
             <p>
-              Modelo utilizado: <strong>{generatedDraft.model}</strong>. Ollama utilizó el título, descripción y criterios de aceptación de
+              <strong>{findGenerationProfile(generatedDraft.profile)?.label ?? 'Configuración'} · {generatedDraft.model}</strong>. Ollama utilizó el título, descripción y criterios de aceptación de
               este requisito. Revisa y selecciona los casos que quieras guardar;
               aún no se han añadido al proyecto.
             </p>

@@ -1,3 +1,4 @@
+import { findGenerationProfile } from '../shared/generation-profiles.mjs';
 import { createServer } from 'node:http';
 import { loadEnvFile } from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -95,7 +96,10 @@ async function readBody(request) {
   if (!body || typeof body.requirements !== 'string' || body.requirements.trim().length < 20 || body.requirements.length > MAX_GENERATION_REQUIREMENT_CHARS) {
     throw new AppError(400,'Describe el requisito con entre 20 y 10,000 caracteres.');
   }
-  return body.requirements.trim();
+  if (body.profile !== undefined && !findGenerationProfile(body.profile)) {
+    throw new AppError(400, 'Perfil de generación desconocido.');
+  }
+  return { requirements: body.requirements.trim(), profile: body.profile };
 }
 async function readQaBody(request) {
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] || '')) {
@@ -2066,7 +2070,7 @@ export function createApi({
     const controller = new AbortController();
     const abort = () => { if (!response.writableEnded) controller.abort(); };
     try {
-      const requirements = await readBody(request);
+      const { requirements, profile } = await readBody(request);
       attempts = attempts.filter(timestamp=>now()-timestamp<3600000);
       if (inFlight || attempts.length>=hourlyLimit) {
         response.setHeader('Retry-After',inFlight?'5':String(Math.max(1,Math.ceil((attempts[0]+3600000-now())/1000))));
@@ -2081,6 +2085,7 @@ export function createApi({
       request.once('aborted', abort);
       const generated = await generateOllamaPlan({
         requirements,
+        profile,
         model: await getActiveModel(),
         fetchImpl,
         signal: controller.signal,

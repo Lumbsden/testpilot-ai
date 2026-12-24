@@ -41,9 +41,10 @@ const plan = {
   assumptions: []
 };
 
-async function withApi(run, { modelTags = models, chatDelay = 0 } = {}) {
+async function withApi(run, { modelTags = models, holdChat = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'testpilot-ai-models-'));
   const calls = [];
+  const { promise: chatStarted, resolve: markStarted } = Promise.withResolvers();
   let releaseChat;
   const chatReleased = new Promise(resolve => { releaseChat = resolve; });
   const fetchImpl = async (url, options = {}) => {
@@ -53,10 +54,8 @@ async function withApi(run, { modelTags = models, chatDelay = 0 } = {}) {
     assert.equal(url, 'http://127.0.0.1:11434/api/chat');
     const body = JSON.parse(options.body);
     calls.push(body);
-    if (chatDelay) await Promise.race([
-      new Promise(resolve => setTimeout(resolve, chatDelay)),
-      chatReleased
-    ]);
+    markStarted();
+    if (holdChat) await chatReleased;
     return Response.json({
       done: true,
       done_reason: 'stop',
@@ -71,7 +70,7 @@ async function withApi(run, { modelTags = models, chatDelay = 0 } = {}) {
   const server = createApi({ fetchImpl, aiConfigStore });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
-    await run(`http://127.0.0.1:${server.address().port}`, { calls, aiConfigStore, releaseChat });
+    await run(`http://127.0.0.1:${server.address().port}`, { calls, aiConfigStore, releaseChat, chatStarted });
   } finally {
     releaseChat();
     await new Promise(resolve => server.close(resolve));
@@ -131,13 +130,17 @@ test('Rechaza modelos no instalados y conserva el modelo activo', async () => {
 });
 
 test('Bloquea cambios de modelo mientras Ollama esta generando', async () => {
-  await withApi(async (base, { releaseChat }) => {
+  await withApi(async (base, { releaseChat, chatStarted }) => {
     const generationPromise = fetch(`${base}/api/generate`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ requirements: requirement })
     });
-    await new Promise(resolve => setTimeout(resolve, 10));
+    // Ensure the lock is tested during generation even under heavy CPU load.
+    await Promise.race([
+      chatStarted,
+      generationPromise.then(response => assert.fail('La generación terminó antes de llamar a Ollama: ' + response.status))
+    ]);
     const update = await fetch(`${base}/api/ai/config`, {
       method: 'PATCH',
       headers: { ...localHeaders('qa-ai-config-update'), 'content-type': 'application/json' },
@@ -146,5 +149,5 @@ test('Bloquea cambios de modelo mientras Ollama esta generando', async () => {
     assert.equal(update.status, 409);
     releaseChat();
     assert.equal((await generationPromise).status, 200);
-  }, { chatDelay: 1000 });
+  }, { holdChat: true });
 });
