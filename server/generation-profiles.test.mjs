@@ -4,7 +4,16 @@ import { once } from 'node:events';
 import { createApi } from './index.mjs';
 import { generateOllamaPlan } from './ollama.mjs';
 import { generateTestPlan } from '../src/generation.mjs';
-import { generationProfiles } from '../shared/generation-profiles.mjs';
+import { generationProfiles, resolveProfileChoice } from '../shared/generation-profiles.mjs';
+
+test('sin preferencia válida se selecciona Exhaustivo y se respetan las elecciones guardadas', () => {
+  for (const saved of [null, undefined, '', 'unknown', '__proto__', {}]) {
+    assert.equal(resolveProfileChoice(saved), 'exhaustive');
+  }
+  for (const saved of ['configured', 'balanced', 'fast', 'exhaustive']) {
+    assert.equal(resolveProfileChoice(saved), saved);
+  }
+});
 
 const requirements = [
   '- El usuario consulta el documento de ventas.',
@@ -60,6 +69,67 @@ for (const [profile, expectedModel, recovery] of [
     assert.deepEqual(plan.coverage.uncoveredCriteria.map(c => c.id), recovery.length ? [] : ids.slice(1));
   });
 }
+
+const transfer = 'traslado de 16 carpetas desde la oficina de recepción al depósito central';
+const transferResult = 'se rechaza la operación sin modificar las existencias de la oficina de origen, aunque todas las carpetas tengan la identificación correcta.';
+const transferRule = 'Al recibir una petición de ' + transfer + ' ' + transferResult;
+
+test('una recuperación conserva la recepción de la petición, la ruta y el inventario original', async () => {
+  let calls = 0;
+  const plan = await generateOllamaPlan({
+    requirements: 'Archivo de expedientes:\n- ' + transferRule,
+    profile: 'exhaustive',
+    fetchImpl: mockOllama(criterionIds => [{
+      title: 'Rechazo de traslado de 16 carpetas', priority: 'Media', criterionIds,
+      action: ++calls === 1 ? 'Rechazar 16 carpetas desde la oficina de recepción al depósito central'
+        : 'Intentar ' + transfer
+    }])
+  });
+  assert.equal(calls, 2);
+  assert.equal(plan.metrics.rejectedCaseCount, 1);
+  assert.equal(plan.coverage.criteria[0].text, 'Archivo de expedientes: ' + transferRule);
+  assert.deepEqual(plan.coverage.criteria[0].caseIds, ['TC-001']);
+  assert.equal(plan.coverage.reviewStatus, 'pending_qa_review');
+  assert.equal(plan.cases[0].steps, '1. Enviar una petición de ' + transfer + ' y comprobar que el sistema la recibe.');
+  assert.equal(plan.cases[0].expected, 'S' + transferResult.slice(1));
+  assert.equal(plan.cases[0].kind, 'Negativo');
+  assert.equal(plan.cases[0].status, 'pending');
+  assert.deepEqual(plan.clarifications, []);
+});
+
+test('reconoce otras solicitudes con el objeto completo en cualquier perfil', async () => {
+  for (const { id: profile } of generationProfiles) {
+    const plan = await generateOllamaPlan({
+      requirements: 'Al recibir una solicitud de devolución de 4 libros se rechaza la devolución sin modificar el inventario.',
+      profile, fetchImpl: mockOllama(criterionIds => [{
+        title: 'Devolución de libros', priority: 'Media', criterionIds, action: 'Solicitar la devolución de 4 libros.'
+      }])
+    });
+    assert.match(plan.cases[0].steps, /Enviar una solicitud de devolución de 4 libros y comprobar que el sistema la recibe/);
+    assert.match(plan.cases[0].expected, /sin modificar el inventario/);
+  }
+});
+
+test('una petición incompleta o contradictoria sigue sin cobertura', async () => {
+  for (const action of [
+    'Rechazar ' + transfer, 'Intentar traslado de 16 carpetas',
+    'Intentar ' + transfer.replace('16', '15'),
+    'Intentar ' + transfer.replace('traslado', 'eliminación'),
+    'Intentar ' + transfer.replace('central', 'alternativo'),
+    'Intentar ' + transfer + ' como administrador'
+  ]) {
+    const plan = await generateOllamaPlan({
+      requirements: transferRule, profile: 'exhaustive',
+      fetchImpl: mockOllama(criterionIds => [{
+        title: 'Traslado de carpetas', priority: 'Alta', action, criterionIds
+      }])
+    });
+    assert.equal(plan.cases.length, 0, action);
+    assert.equal(plan.coverage.coveredCriteria, 0);
+    assert.deepEqual(plan.coverage.declaredCriterionIds, ['CRIT-001']);
+    assert.deepEqual(plan.coverage.uncoveredCriteria.map(c => c.text), [transferRule]);
+  }
+});
 
 test('Exhaustivo recupera una vez aunque la primera tanda esté vacía', async () => {
   const calls = [];

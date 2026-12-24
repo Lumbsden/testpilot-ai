@@ -19,3 +19,7 @@ export const generationProfiles = Object.freeze([
 export function findGenerationProfile(id) {
   return generationProfiles.find(profile => profile.id === id);
 }
+
+export function resolveProfileChoice(saved) {
+  return saved === 'configured' ? saved : findGenerationProfile(saved)?.id ?? 'exhaustive';
+}

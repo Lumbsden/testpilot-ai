@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { Gauge, Layers3, RefreshCw, Zap } from 'lucide-react';
 import {
-  findGenerationProfile, generationProfiles, type GenerationProfileId
+  findGenerationProfile, generationProfiles, resolveProfileChoice, type GenerationProfileId
 } from '../../shared/generation-profiles.mjs';
 import '../styles/generation-profiles.css';
 
@@ -10,12 +10,11 @@ const icons = { fast: Zap, balanced: Gauge, exhaustive: Layers3 };
 type Choice = GenerationProfileId | 'configured';
 type Catalog = { model: string; names: string[] };
 
-function readChoice(): Choice | null {
+function readChoice(): Choice {
   try {
-    const saved = localStorage.getItem(preference);
-    return saved === 'configured' ? saved : findGenerationProfile(saved)?.id ?? null;
+    return resolveProfileChoice(localStorage.getItem(preference));
   } catch {
-    return null;
+    return resolveProfileChoice(null);
   }
 }
 
@@ -58,8 +57,7 @@ export function useGenerationProfile(active: boolean) {
       setTemporary(true);
     }
   }
-  const selected = findGenerationProfile(choice ?? (catalog?.model === findGenerationProfile('balanced')?.model
-    ? 'balanced' : 'configured'));
+  const selected = findGenerationProfile(choice);
   const model = selected?.model ?? catalog?.model;
   return {
     profile: selected?.id, selected, catalog, model, loading, temporary, choose,

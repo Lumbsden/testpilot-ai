@@ -8,3 +8,4 @@ export interface GenerationProfile {
 }
 export const generationProfiles: readonly GenerationProfile[];
 export function findGenerationProfile(id: unknown): GenerationProfile | undefined;
+export function resolveProfileChoice(saved: unknown): GenerationProfileId | 'configured';

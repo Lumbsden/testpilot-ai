@@ -123,6 +123,20 @@ function permissionStep(item, source, fact) {
   return action.length <= 500 ? action : item.action;
 }
 
+// A request being received is the trigger. Do not substitute the operation being
+// requested for that trigger, or turn the expected rejection into a user action.
+function requestStep(action, source) {
+  const rule = source.replace(/^[^:.\n]{1,80}:\s+/u, '').replace(/^(?:AC|CA)[- ]?\d+[.:) -]+\s*/i, '');
+  const request = rule.match(
+    /^Al recibir ((?:una|la) (?:petici[oó]n|solicitud) de ([^,;.!?]{1,250}?))\s*,?\s+se rechaza\b/iu
+  );
+  if (!request) return action;
+  const attempt = action.trim().match(/^(?:intentar|solicitar|pedir) (?:el |la )?(.+?)\.?$/iu);
+  const key = text => text.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!attempt || key(attempt[1]) !== key(request[2])) return action;
+  return 'Enviar ' + request[1] + ' y comprobar que el sistema la recibe.';
+}
+
 // Expand the compact action before the existing data, ID and unsupported-detail validators run.
 export function expandActions(value, criteria, profile) {
   if (!Array.isArray(value?.cases)) return;
@@ -139,7 +153,7 @@ export function expandActions(value, criteria, profile) {
       !empty.test(normalize(item.action)) && Number(normalize(item.action).match(lengthRule)?.[1]) === length;
     item.testData = attach ? [{ id: 'entrada', type: 'text', length }] : [];
     const instruction = profile === 'exhaustive' ? permissionStep(item, source.text, fact) : executableAction(item, fact);
-    item.steps = [{ instruction, testDataIds: attach ? ['entrada'] : [] }];
+    item.steps = [{ instruction: requestStep(instruction, source.text), testDataIds: attach ? ['entrada'] : [] }];
     delete item.action;
   }
 }
