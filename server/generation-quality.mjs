@@ -36,10 +36,14 @@ Escribe un título breve. En action describe lo que hace el usuario, en infiniti
 El resultado lo añade el servidor. Nunca pidas al usuario rechazar ni denegar. Por ejemplo, ante «Se rechaza la compra de 12 entradas», action sería «Intentar comprar 12 entradas». Conserva el rol y la sesión si se indican.
 El servidor genera los datos de longitud exacta. Si es imposible diseñar el caso, pregunta qué falta. En otro caso, clarifications y assumptions vacíos.`;
 
+export function needsClarificationOnly(text) {
+  return constraints(text).unresolved;
+}
+
 function statedOutcome(text) {
   const rule = text.replace(/^[^:.\n]{1,80}:\s+/u, '').replace(/^(?:AC|CA)[- ]?\d+[.:) -]+\s*/i, '');
   // Keep the condition when it is part of the permission or the only context for a denial.
-  return rule.replace(/^Al [^,]{1,160} (se (?:rechaza|acepta|conserva|guarda|confirma)\b)/iu,
+  return rule.replace(/^Al [^,]{1,160}? (se (?:rechaza|acepta|conserva|guarda|confirma)\b)/iu,
     (_match, start) => 'S' + start.slice(1));
 }
 
@@ -98,8 +102,29 @@ export function prepareGeneration(schema, criteria, requestedCaseCount, existing
   return { input, prompt: directPrompt };
 }
 
+// Carry explicit preconditions into a bare action. Never override the actor or
+// the session in an instruction, or infer a permission from the case title.
+function permissionStep(item, source, fact) {
+  const prefix = source.replace(/^[^:.\n]{1,80}:\s+/u, '').match(
+    /^(Con sesi[oó]n (?:activa|vigente|vencida|expirada|caducada)), (la persona propietaria|otra persona) (?:no |tampoco )?puede ([\p{L}]+)\b/iu
+  );
+  if (!prefix) return executableAction(item, fact);
+  const [, session, actor, operation] = prefix;
+  const step = normalize(item.action);
+  const title = normalize(typeof item.title === 'string' ? item.title : '');
+  const start = step.replace(/^intentar /, '');
+  if (!(start === normalize(operation) || start.startsWith(normalize(operation) + ' ')) ||
+      /\b(?:como|sesion|persona|usuario|usuaria|rol|propietari[oa]|duen[oa]|ajen[oa]|titular|administrador\w*|cuenta|acceso|autentic\w*)\b/.test(step) ||
+      (other.test(normalize(actor)) ? owner.test(title) : other.test(title)) ||
+      (expired.test(normalize(session)) ? active.test(title) : expired.test(title))) {
+    return item.action;
+  }
+  const action = session + ', como ' + actor + ', ' + item.action;
+  return action.length <= 500 ? action : item.action;
+}
+
 // Expand the compact action before the existing data, ID and unsupported-detail validators run.
-export function expandActions(value, criteria) {
+export function expandActions(value, criteria, profile) {
   if (!Array.isArray(value?.cases)) return;
   for (const item of value.cases) {
     if (typeof item?.action !== 'string' || 'steps' in item || 'testData' in item) continue;
@@ -113,7 +138,8 @@ export function expandActions(value, criteria) {
     const attach = length >= 1 && length <= MAX_TEST_DATA_LENGTH &&
       !empty.test(normalize(item.action)) && Number(normalize(item.action).match(lengthRule)?.[1]) === length;
     item.testData = attach ? [{ id: 'entrada', type: 'text', length }] : [];
-    item.steps = [{ instruction: executableAction(item, fact), testDataIds: attach ? ['entrada'] : [] }];
+    const instruction = profile === 'exhaustive' ? permissionStep(item, source.text, fact) : executableAction(item, fact);
+    item.steps = [{ instruction, testDataIds: attach ? ['entrada'] : [] }];
     delete item.action;
   }
 }
@@ -186,13 +212,13 @@ export function unverifiedCriteria(criteria) {
 // Keep raw claims for diagnostics, but only accepted links participate in recovery and coverage.
 export function reviewBatch(plan, criteria) {
   const byId = new Map(criteria.map(c => [c.id, constraints(c.text)]));
-  const issues = new Set();
+  const issues = new Map();
   plan.claimedIds = [...new Set(plan.cases.flatMap(c => c.criterionIds))];
   const accepted = [];
   for (const item of plan.cases) {
     const supported = item.criterionIds.filter(id => {
       const reason = mismatch(item, byId.get(id));
-      if (reason) issues.add(id + ' · ' + reason);
+      if (reason) issues.set(id + ' · ' + reason, id);
       return !reason;
     });
     if (supported.length) accepted.push({ ...item, criterionIds: supported });
@@ -204,7 +230,8 @@ export function reviewBatch(plan, criteria) {
     .filter(text => !/^CRIT-\d+$/i.test(text))
     .map(text => /[?¿]/.test(text) || /^(?:falta|se necesita|no se (?:indica|especifica|define))/i.test(text)
       ? text : '¿Está confirmado lo siguiente? ' + text);
-  plan.clarifications.push(...issues);
+  plan.reviewIssues = issues;
+  plan.clarifications.push(...issues.keys());
   if ([...byId.values()].every(f => f.unresolved)) {
     plan.assumptions = [];
   }

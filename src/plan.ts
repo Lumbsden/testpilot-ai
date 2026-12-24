@@ -1,3 +1,4 @@
+import type { GenerationProfileId } from '../shared/generation-profiles.mjs';
 export type Status = 'pending' | 'passed' | 'failed' | 'blocked';
 export interface SyntheticTestData { id: string; type: 'text' | 'password' | 'email'; length?: number; value: string; }
 export interface TestCase {
@@ -15,6 +16,7 @@ export interface Coverage {
   reviewStatus?: 'pending_qa_review';
 }
 export interface Analysis {
+  profile?: GenerationProfileId;
   clarifications: string[];
   assumptions: string[];
   model: string;

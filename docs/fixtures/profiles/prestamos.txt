@@ -1,0 +1,7 @@
+Préstamos de equipos:
+- En la oficina de audiovisuales se confirma el préstamo de 1 cámara disponible al estudiante matriculado que presenta su identificación vigente y solicita retirarla durante el horario de atención del mostrador.
+- En la misma oficina se confirma el préstamo de 3 cámaras disponibles a una docente acreditada que las necesita para una práctica y entrega la autorización del departamento responsable del material.
+- En el mostrador se rechaza la solicitud de 4 cámaras de un estudiante sin descontar existencias del inventario disponible, incluso cuando hay equipos suficientes en el almacén para atender la cantidad solicitada.
+- Al guardar la referencia interna de exactamente 8 caracteres en la ficha del equipo asignado a un préstamo en curso se conserva la nueva referencia para las consultas posteriores del personal de audiovisuales.
+- Al guardar una referencia interna de 9 caracteres en la ficha de una cámara asignada a un préstamo en curso se rechaza la modificación y se mantiene el valor anterior para que el historial siga identificando el equipo correcto.
+- Al dejar la referencia interna del equipo en blanco durante la edición de un préstamo en curso se rechaza el cambio y se conserva el valor anterior de la ficha que consultan los responsables de recibir la devolución.

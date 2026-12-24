@@ -1,3 +1,4 @@
+import type { GenerationProfileId } from '../shared/generation-profiles.mjs';
 import type { Analysis, TestCase } from './plan';
 export interface GenerationProgress {
   phase: 'generating' | 'recovering' | 'completed';
@@ -6,6 +7,7 @@ export interface GenerationProgress {
   casesGenerated: number;
 }
 export function generateTestPlan(requirements: string, options?: {
+  profile?: GenerationProfileId;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   signal?: AbortSignal;

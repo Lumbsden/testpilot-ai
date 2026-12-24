@@ -1,3 +1,4 @@
+import { findGenerationProfile } from '../shared/generation-profiles.mjs';
 import { GENERATION_CLIENT_TIMEOUT_MS } from '../shared/generation-config.mjs';
 
 async function readProgressStream(response, onProgress) {
@@ -52,11 +53,14 @@ async function readProgressStream(response, onProgress) {
 
 // The previous plan is changed only after this function resolves successfully.
 export async function generateTestPlan(requirements, {
+  profile,
   fetchImpl = fetch,
   timeoutMs = GENERATION_CLIENT_TIMEOUT_MS,
   signal: externalSignal,
   onProgress
 } = {}) {
+  const policy = findGenerationProfile(profile);
+  if (profile !== undefined && !policy) throw new Error('Perfil de generación desconocido.');
   const controller = new AbortController();
   const timeout = setTimeout(
     () => controller.abort(new DOMException('Generation timed out.', 'TimeoutError')),
@@ -128,7 +132,7 @@ export async function generateTestPlan(requirements, {
         'Content-Type': 'application/json',
         ...(wantsProgress ? { Accept: 'application/x-ndjson' } : {})
       },
-      body: JSON.stringify({ requirements }),
+      body: JSON.stringify({ requirements, profile }),
       signal: controller.signal
     });
     let result;
@@ -151,6 +155,7 @@ export async function generateTestPlan(requirements, {
         item.status === 'pending') ||
       new Set(result.cases.map(item => item.id)).size !== result.cases.length ||
       typeof result.model !== 'string' ||
+      (policy && (result.profile !== profile || result.model !== policy.model)) ||
       !Array.isArray(result.clarifications) || !Array.isArray(result.assumptions) ||
       ![...result.clarifications, ...result.assumptions].every(item => typeof item === 'string') ||
       (!result.cases.length && (!result.clarifications.length || !result.coverage)) ||
